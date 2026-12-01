@@ -134,8 +134,8 @@ export async function sendEmail(
     data: {
       message: {
         recipients: options.to,
-        cc: options.cc ?? null,
-        bcc: options.bcc ?? null,
+        ...(options.cc?.length ? { cc: options.cc } : {}),
+        ...(options.bcc?.length ? { bcc: options.bcc } : {}),
         headers: {
           subject: options.subject,
           from: options.from,
@@ -165,8 +165,8 @@ export async function scheduleEmail(
     data: {
       message: {
         recipients: options.to,
-        cc: options.cc ?? null,
-        bcc: options.bcc ?? null,
+        ...(options.cc?.length ? { cc: options.cc } : {}),
+        ...(options.bcc?.length ? { bcc: options.bcc } : {}),
         headers: {
           subject: options.subject,
           from: options.from,

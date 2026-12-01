@@ -124,8 +124,8 @@ async function sendMessage(options: SendMessageOptions): Promise<EmailApiRespons
       data: {
         message: {
           recipients: options.to,
-          cc: options.cc ?? null,
-          bcc: options.bcc ?? null,
+          ...(options.cc?.length ? { cc: options.cc } : {}),
+          ...(options.bcc?.length ? { bcc: options.bcc } : {}),
           headers: {
             subject: options.subject,
             from: options.from,
@@ -159,8 +159,8 @@ async function scheduleMessage(
       data: {
         message: {
           recipients: options.to,
-          cc: options.cc ?? null,
-          bcc: options.bcc ?? null,
+          ...(options.cc?.length ? { cc: options.cc } : {}),
+          ...(options.bcc?.length ? { bcc: options.bcc } : {}),
           headers: {
             subject: options.subject,
             from: options.from,

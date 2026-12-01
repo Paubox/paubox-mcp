@@ -183,6 +183,36 @@ describe('paubox-email attachments pass-through', () => {
     expect(body.data.message.attachments).toEqual([attachment])
   })
 
+  // The Rust Email API (which already serves /schedule) refused "cc": null with a 400,
+  // so empty cc/bcc are left out rather than sent as null.
+  it.each([
+    ['sendEmail', (fn: HttpRequest) => sendEmail('key', base, fn)],
+    ['scheduleEmail', (fn: HttpRequest) => scheduleEmail('key', { ...base, scheduledAt: '2026-09-11T18:00:00Z' }, fn)],
+  ])('%s leaves cc and bcc out when none are given', async (_name, call) => {
+    const { fn, calls } = fakeHttp()
+    await call(fn)
+    const message = (calls[0].data as { data: { message: Record<string, unknown> } }).data.message
+    expect(message).not.toHaveProperty('cc')
+    expect(message).not.toHaveProperty('bcc')
+    expect(JSON.stringify(calls[0].data)).not.toContain('"cc":null')
+  })
+
+  it('scheduleEmail leaves out empty cc/bcc arrays and sends non-empty ones', async () => {
+    const { fn, calls } = fakeHttp()
+    await scheduleEmail('key', { ...base, cc: [], bcc: ['b@example.com'], scheduledAt: '2026-09-11T18:00:00Z' }, fn)
+    const message = (calls[0].data as { data: { message: Record<string, unknown> } }).data.message
+    expect(message).not.toHaveProperty('cc')
+    expect(message.bcc).toEqual(['b@example.com'])
+  })
+
+  it('sendEmail sends cc when given', async () => {
+    const { fn, calls } = fakeHttp()
+    await sendEmail('key', { ...base, cc: ['c@example.com'] }, fn)
+    const message = (calls[0].data as { data: { message: Record<string, unknown> } }).data.message
+    expect(message.cc).toEqual(['c@example.com'])
+    expect(message).not.toHaveProperty('bcc')
+  })
+
   it('scheduleEmail forwards attachments too', async () => {
     const { fn, calls } = fakeHttp()
     await scheduleEmail('key', { ...base, attachments: [attachment], scheduledAt: '2026-09-11T18:00:00Z' }, fn)
