@@ -6,6 +6,14 @@ This changelog tracks the **`@paubox/mcp` npm package** — the stdio server tha
 AI clients spawn locally. The hosted server at `https://mcp.paubox.com/mcp` is
 deployed independently from `main` and is not versioned here.
 
+## [2.1.1](https://github.com/Paubox/paubox-mcp/compare/v2.1.0...v2.1.1) (2026-12-01)
+
+
+### Bug Fixes
+
+* default list_forms to the API key's customer ([#89](https://github.com/Paubox/paubox-mcp/issues/89)) ([17c055f](https://github.com/Paubox/paubox-mcp/commit/17c055f61a462b2086da22d90fdc093571ee889b))
+* leave out empty cc and bcc instead of sending null ([#92](https://github.com/Paubox/paubox-mcp/issues/92)) ([87eb544](https://github.com/Paubox/paubox-mcp/commit/87eb5441fb759b424ebcb3c2aecb609277f8dd9c))
+
 ## [2.1.0](https://github.com/Paubox/paubox-mcp/compare/v2.0.1...v2.1.0) (2026-11-20)
 
 
