@@ -180,8 +180,10 @@ const mcpHandler = createMcpHandler(
           )
           .optional()
           .describe("Optional file attachments (base64-encoded; 25 MB total limit)"),
+        idempotencyKey: z.string().min(1).max(255).regex(/^[\x21-\x7e]+$/, "Must be printable ASCII with no spaces").optional().describe("Optional key that makes this send safe to retry. Derive it from the task, e.g. \"results-<recordId>\" or \"<workflowId>-<contactId>-<step>\", and pass the same key if you retry this call after an error or timeout: Paubox then returns the original Source Tracking ID instead of sending a second email. Use a new key for each new message; reusing a key with different content is rejected. 1-255 printable ASCII characters, no spaces."),
+        externalId: z.string().min(1).max(255).optional().describe("Optional ID of the recipient's record in your own system, e.g. a CRM contact ID such as \"ghl:contact:551\". Returned by check_email_status. Must not contain PHI: no names, MRNs or dates of birth."),
       },
-      async ({ apiKey: paramKey, from, to, subject, message, html, cc, bcc, forceSecureNotification, attachments }: {
+      async ({ apiKey: paramKey, from, to, subject, message, html, cc, bcc, forceSecureNotification, attachments, idempotencyKey, externalId }: {
         apiKey?: string;
         from: string;
         to: string[];
@@ -192,6 +194,8 @@ const mcpHandler = createMcpHandler(
         bcc?: string[];
         forceSecureNotification?: boolean;
         attachments?: EmailAttachment[];
+        idempotencyKey?: string;
+        externalId?: string;
       }) => {
         try {
           const { apiKey } = resolveCredentials({ apiKey: paramKey })
@@ -213,13 +217,19 @@ const mcpHandler = createMcpHandler(
             cc,
             bcc,
             forceSecureNotification: forceSecureNotification ?? false,
+            idempotencyKey: idempotencyKey?.trim() || undefined,
+            externalId: externalId?.trim() || undefined,
           })
 
+          const keyed = idempotencyKey?.trim()
+            ? `\n🔁 Idempotency Key: ${idempotencyKey.trim()} (retrying with this key will not send twice)`
+            : ""
+          const external = externalId?.trim() ? `\n🏷️ External ID: ${externalId.trim()}` : ""
           return {
             content: [
               {
                 type: "text",
-                text: `✅ Email sent successfully!\n\n📧 From: ${from}\n📧 To: ${to.join(", ")}\n📋 Subject: ${subject}\n🔍 Source Tracking ID: ${response.sourceTrackingId}\n🆔 Message ID: ${response.data?.message_id}\n\n💡 Save the Source Tracking ID to check delivery status later.`,
+                text: `✅ Email sent successfully!\n\n📧 From: ${from}\n📧 To: ${to.join(", ")}\n📋 Subject: ${subject}\n🔍 Source Tracking ID: ${response.sourceTrackingId}\n🆔 Message ID: ${response.data?.message_id}${keyed}${external}\n\n💡 Save the Source Tracking ID to check delivery status later.`,
               },
             ],
           }
