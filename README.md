@@ -316,6 +316,26 @@ confirmation model first.
 Which campaign send last month had the worst click rate, and who clicked the pricing link?
 \`\`\`
 
+### submit_feedback
+
+Report a problem with Paubox's tools or docs straight to the Paubox team: a docs page that was wrong or missing, a tool that failed or behaved unexpectedly, a setup step the agent got stuck on, or a missing capability. Needs no API key, so it works even when credentials are the problem. Returns a `pbfb-` feedback ID.
+
+**Parameters:**
+- `category`: one of `docs`, `bug`, `tool`, `setup`, `feature`, `other`
+- `message`: what was tried, what was expected and what happened (10 to 2000 characters)
+- `tool` (optional): the tool the feedback is about
+- `doc_url` (optional): the docs page it is about; query strings are dropped
+- `request_id` (optional): the `Paubox request ID` (`pbmcp-…`) from a failed call
+- `error_code` (optional): the error code or HTTP status
+- `agent` (optional): the client or agent name, e.g. `claude-code`
+
+**PHI:** never put PHI in feedback. Email addresses, phone numbers, SSNs, dates, long digit runs, tokens and URL query strings are redacted before anything leaves the client and again on the server, but names and clinical details in prose cannot be caught by pattern. The stdio package and [`paubox-cli`](https://github.com/Paubox/paubox-cli)'s `paubox feedback` post the same payload to `https://mcp.paubox.com/api/feedback` (override with `PAUBOX_FEEDBACK_URL`); the hosted server delivers it as a Paubox secure email to an internal inbox.
+
+**Example Usage:**
+\`\`\`
+That docs page was wrong about the auth header. Send Paubox feedback about it.
+\`\`\`
+
 ## Keeping the tool list honest
 
 `tools.json` is the manifest of every tool this server exposes. A test in
@@ -353,6 +373,9 @@ cp .env.example .env.local
 |----------|----------|-------------|
 | `JWT_SECRET` | Yes | Signing secret for OAuth tokens. Generate with: `openssl rand -base64 32` |
 | `PAUBOX_API_KEY` | No | Local-dev fallback. Honored only when `NODE_ENV !== 'production'` and no OAuth token / `x-paubox-*` headers / tool parameters are present. Deliberately ignored in production to prevent cross-user credential bleed. |
+| `PAUBOX_FEEDBACK_API_KEY` | For feedback | API key of the account that sends agent feedback emails. Without all three `PAUBOX_FEEDBACK_*` variables, `/api/feedback` and `submit_feedback` answer "unavailable" instead of dropping feedback. |
+| `PAUBOX_FEEDBACK_FROM` | For feedback | A sender address verified on that account |
+| `PAUBOX_FEEDBACK_TO` | For feedback | Comma-separated inbox(es) that receive agent feedback |
 
 ### Testing
 

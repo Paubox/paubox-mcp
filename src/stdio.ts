@@ -4,7 +4,16 @@ import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js"
 import { z } from "zod"
 import { validateFormId } from "./validate-form-id.js"
 import { normalizeAttachments, chooseHtmlBody, type EmailAttachment } from "./email-body.js"
-import { instrumentToolRegistration, pauboxFetch } from "./client-identity.js"
+import { CLIENT_VERSION, instrumentToolRegistration, pauboxFetch } from "./client-identity.js"
+import {
+  FEEDBACK_CATEGORIES,
+  MESSAGE_MAX_LENGTH,
+  MESSAGE_MIN_LENGTH,
+  SUBMIT_FEEDBACK_DESCRIPTION,
+  postFeedback,
+  resolveFeedbackUrl,
+  validateFeedback,
+} from "./feedback.js"
 
 const apiKey = process.env.PAUBOX_API_KEY
 
@@ -2727,6 +2736,45 @@ server.tool(
       return { content: [{ type: "text" as const, text: `Webhook endpoint ${safeId} deleted.` }] }
     } catch (error) {
       return webhookFailure("delete webhook endpoint", error)
+    }
+  }
+)
+
+server.tool(
+  "submit_feedback",
+  SUBMIT_FEEDBACK_DESCRIPTION,
+  {
+    category: z.enum(FEEDBACK_CATEGORIES).describe("docs: a docs page was wrong or missing. bug: something failed. tool: a tool's inputs or output were confusing. setup: stuck getting started (keys, DNS, OAuth). feature: a missing capability. other."),
+    message: z.string().min(MESSAGE_MIN_LENGTH).max(MESSAGE_MAX_LENGTH).describe("What you tried, what you expected and what happened. No PHI."),
+    tool: z.string().optional().describe("The tool the feedback is about, e.g. send_secure_email"),
+    doc_url: z.string().optional().describe("The docs page the feedback is about (https)"),
+    request_id: z.string().optional().describe("The 'Paubox request ID' (pbmcp-…) from a failed call"),
+    error_code: z.string().optional().describe("The error code or HTTP status from a failed call"),
+    agent: z.string().optional().describe("Your client or agent name, e.g. claude-code"),
+  },
+  async (input: Record<string, unknown>) => {
+    // Validate and scrub locally first, so nothing unscrubbed leaves this
+    // machine; the server scrubs again.
+    const checked = validateFeedback({
+      ...input,
+      source: "mcp-stdio",
+      client_version: CLIENT_VERSION,
+      platform: `${process.platform} ${process.arch}`,
+    })
+    if (!checked.ok) {
+      return { content: [{ type: "text" as const, text: `❌ Feedback was not sent: ${checked.errors.join("; ")}` }] }
+    }
+    try {
+      const id = await postFeedback(resolveFeedbackUrl(), checked.payload, (url, init) => paubox(url, init))
+      return {
+        content: [{ type: "text" as const, text: `Thanks — feedback sent to the Paubox team. Feedback ID: ${id}` }],
+      }
+    } catch (error) {
+      return {
+        content: [
+          { type: "text" as const, text: `❌ ${error instanceof Error ? error.message : "Feedback could not be sent"}` },
+        ],
+      }
     }
   }
 )
