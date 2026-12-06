@@ -3,6 +3,7 @@ import { z } from "zod"
 import { createMcpHandler } from "mcp-handler"
 import axios from 'axios'
 import * as Sentry from '@sentry/nextjs'
+import { registerAnnotatedTools } from '../../lib/tool-annotations'
 import { installAxiosIdentity, instrumentToolRegistration, reportToolFailure } from '../../lib/client-identity'
 import { verifyAccessToken } from '../../lib/oauth-jwt'
 import { getPublicOrigin } from '../../lib/origin'
@@ -116,6 +117,9 @@ const mcpHandler = createMcpHandler(
           return run()
         }),
     })
+    // Every tool is registered with its title and read-only / destructive
+    // hints from src/tool-annotations.ts; Claude uses them for permissions.
+    registerAnnotatedTools(server)
     server.tool(
       "validate_credentials",
       "Validate Paubox API credentials before sending email",
