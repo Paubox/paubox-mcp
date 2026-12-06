@@ -9,8 +9,10 @@
 //
 // Configuration (all three required; without them the endpoint answers 503):
 //   PAUBOX_FEEDBACK_API_KEY  API key for the account that sends the email
-//   PAUBOX_FEEDBACK_FROM     a sender address verified on that account
-//   PAUBOX_FEEDBACK_TO       comma-separated recipient inbox(es)
+//   PAUBOX_FEEDBACK_FROM     a sender address verified on that account,
+//                            e.g. agent-feedback-bot@paubox.com
+//   PAUBOX_FEEDBACK_TO       comma-separated recipient inbox(es); production
+//                            uses agent-feedback@paubox.com (a Google Group)
 
 import { sendEmail } from './paubox-email'
 import {

@@ -329,7 +329,7 @@ Report a problem with Paubox's tools or docs straight to the Paubox team: a docs
 - `error_code` (optional): the error code or HTTP status
 - `agent` (optional): the client or agent name, e.g. `claude-code`
 
-**PHI:** never put PHI in feedback. Email addresses, phone numbers, SSNs, dates, long digit runs, tokens and URL query strings are redacted before anything leaves the client and again on the server, but names and clinical details in prose cannot be caught by pattern. The stdio package and [`paubox-cli`](https://github.com/Paubox/paubox-cli)'s `paubox feedback` post the same payload to `https://mcp.paubox.com/api/feedback` (override with `PAUBOX_FEEDBACK_URL`); the hosted server delivers it as a Paubox secure email to an internal inbox.
+**PHI:** never put PHI in feedback. Email addresses, phone numbers, SSNs, dates, long digit runs, tokens and URL query strings are redacted before anything leaves the client and again on the server, but names and clinical details in prose cannot be caught by pattern. The stdio package and [`paubox-cli`](https://github.com/Paubox/paubox-cli)'s `paubox feedback` post the same payload to `https://mcp.paubox.com/api/feedback` (override with `PAUBOX_FEEDBACK_URL`); the hosted server delivers it as a Paubox secure email to the team's `agent-feedback@paubox.com` inbox.
 
 **Example Usage:**
 \`\`\`
@@ -374,8 +374,8 @@ cp .env.example .env.local
 | `JWT_SECRET` | Yes | Signing secret for OAuth tokens. Generate with: `openssl rand -base64 32` |
 | `PAUBOX_API_KEY` | No | Local-dev fallback. Honored only when `NODE_ENV !== 'production'` and no OAuth token / `x-paubox-*` headers / tool parameters are present. Deliberately ignored in production to prevent cross-user credential bleed. |
 | `PAUBOX_FEEDBACK_API_KEY` | For feedback | API key of the account that sends agent feedback emails. Without all three `PAUBOX_FEEDBACK_*` variables, `/api/feedback` and `submit_feedback` answer "unavailable" instead of dropping feedback. |
-| `PAUBOX_FEEDBACK_FROM` | For feedback | A sender address verified on that account |
-| `PAUBOX_FEEDBACK_TO` | For feedback | Comma-separated inbox(es) that receive agent feedback |
+| `PAUBOX_FEEDBACK_FROM` | For feedback | A sender address verified on that account, e.g. `agent-feedback-bot@paubox.com`. Keep it distinct from the destination |
+| `PAUBOX_FEEDBACK_TO` | For feedback | Comma-separated inbox(es) that receive agent feedback. Production uses `agent-feedback@paubox.com`, a Google Group, so recipients can change without a redeploy |
 
 ### Testing
 
