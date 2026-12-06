@@ -1,5 +1,5 @@
 // Tests for input validation edge cases in tool handlers:
-// - whitespace-only apiKey that passes Zod's length check but fails the trim check
+// - an apiKey tool argument is ignored (credentials come from the connection)
 // - legacy apiUser arguments are ignored (apiKey alone authenticates)
 // - empty and whitespace-only message in send_secure_email
 // - whitespace-only sourceTrackingId in check_email_status
@@ -19,7 +19,6 @@ afterAll(async () => {
   await closeTestServer(testServer);
 });
 
-const VALID_API_KEY = 'pk_test_valid_api_key_1234567890';
 
 function mcpCall(id: number, toolName: string, args: Record<string, unknown>) {
   return {
@@ -37,19 +36,19 @@ function parseSSE(text: string) {
 }
 
 describe('validate_credentials — input validation', () => {
-  it('rejects whitespace-only apiKey (passes z.string().min(10) by length but fails trim check)', async () => {
+  it('ignores an apiKey tool argument and validates the connection key', async () => {
     const res = await request(testServer.baseUrl)
       .post('/mcp')
       .set('Content-Type', 'application/json')
       .set('Accept', 'application/json, text/event-stream')
       .set(TEST_AUTH_HEADERS)
       .send(mcpCall(1, 'validate_credentials', {
-        apiKey: '          ', // 10 spaces — passes Zod min(10), caught by apiKey.trim().length < 10
+        apiKey: '          ', // would fail the trim check if it were used
       }));
 
     expect(res.status).toBe(200);
     const data = parseSSE(res.text);
-    expect(data.result.content[0].text).toContain('❌ Credential validation failed');
+    expect(data.result.content[0].text).not.toContain('❌ Credential validation failed: Invalid API key format');
   });
 
   // apiUser is no longer a credential. A legacy client may still send it —
@@ -61,7 +60,6 @@ describe('validate_credentials — input validation', () => {
       .set('Accept', 'application/json, text/event-stream')
       .set(TEST_AUTH_HEADERS)
       .send(mcpCall(2, 'validate_credentials', {
-        apiKey: VALID_API_KEY,
         apiUser: '   ',
       }));
 
@@ -88,7 +86,6 @@ describe('send_secure_email — input validation', () => {
       .set('Accept', 'application/json, text/event-stream')
       .set(TEST_AUTH_HEADERS)
       .send(mcpCall(3, 'send_secure_email', {
-        apiKey: VALID_API_KEY,
         from: 'sender@example.com',
         to: ['recipient@example.com'],
         subject: 'Test',
@@ -107,7 +104,6 @@ describe('send_secure_email — input validation', () => {
       .set('Accept', 'application/json, text/event-stream')
       .set(TEST_AUTH_HEADERS)
       .send(mcpCall(4, 'send_secure_email', {
-        apiKey: VALID_API_KEY,
         from: 'sender@example.com',
         to: ['recipient@example.com'],
         subject: 'Test',
@@ -128,7 +124,6 @@ describe('check_email_status — input validation', () => {
       .set('Accept', 'application/json, text/event-stream')
       .set(TEST_AUTH_HEADERS)
       .send(mcpCall(5, 'check_email_status', {
-        apiKey: VALID_API_KEY,
         sourceTrackingId: '   ',
       }));
 

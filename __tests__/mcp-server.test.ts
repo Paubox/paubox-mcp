@@ -339,7 +339,6 @@ describe('Paubox MCP Server', () => {
               params: {
                 name: 'validate_credentials',
                 arguments: {
-                  apiKey: 'pk_test_valid_api_key_1234567890'
                 }
               }
             });
@@ -366,16 +365,14 @@ describe('Paubox MCP Server', () => {
             .post('/mcp')
             .set('Content-Type', 'application/json')
             .set('Accept', 'application/json, text/event-stream')
-          .set(TEST_AUTH_HEADERS)
+          .set('x-paubox-api-key', 'short')
             .send({
               jsonrpc: '2.0',
               id: 3,
               method: 'tools/call',
               params: {
                 name: 'validate_credentials',
-                arguments: {
-                  apiKey: 'short'
-                }
+                arguments: {}
               }
             });
 
@@ -410,7 +407,6 @@ describe('Paubox MCP Server', () => {
               params: {
                 name: 'validate_credentials',
                 arguments: {
-                  apiKey: 'pk_test_valid_api_key_1234567890',
                   apiUser: 'legacy-user@example.com'
                 }
               }
@@ -451,7 +447,7 @@ describe('Paubox MCP Server', () => {
               params: {
                 name: 'send_secure_email',
                 arguments: {
-                  apiKey: 'pk_test_valid_api_key_1234567890',                  from: 'sender@example.com',
+                  from: 'sender@example.com',
                   to: ['recipient@example.com'],
                   subject: 'Test Email',
                   message: 'This is a test email'
@@ -482,7 +478,7 @@ describe('Paubox MCP Server', () => {
               params: {
                 name: 'send_secure_email',
                 arguments: {
-                  apiKey: 'pk_test_valid_api_key_1234567890',                  from: 'invalid-email',
+                  from: 'invalid-email',
                   to: ['recipient@example.com'],
                   subject: 'Test Email',
                   message: 'This is a test email'
@@ -512,7 +508,7 @@ describe('Paubox MCP Server', () => {
               params: {
                 name: 'send_secure_email',
                 arguments: {
-                  apiKey: 'pk_test_valid_api_key_1234567890',                  from: 'sender@example.com',
+                  from: 'sender@example.com',
                   to: ['recipient@example.com'],
                   subject: 'Test Email',
                   message: 'This is a test email',
@@ -548,7 +544,7 @@ describe('Paubox MCP Server', () => {
               params: {
                 name: 'check_email_status',
                 arguments: {
-                  apiKey: 'pk_test_valid_api_key_1234567890',                  sourceTrackingId: 'tracking_id_123'
+                  sourceTrackingId: 'tracking_id_123'
                 }
               }
             });
@@ -576,7 +572,7 @@ describe('Paubox MCP Server', () => {
               params: {
                 name: 'check_email_status',
                 arguments: {
-                  apiKey: 'pk_test_valid_api_key_1234567890',                  sourceTrackingId: ''
+                  sourceTrackingId: ''
                 }
               }
             });
@@ -634,9 +630,10 @@ describe('Paubox MCP Server', () => {
         }
       });
 
-      // apiKey is the only credential — a call carrying nothing but the
-      // apiKey must succeed, not error with a missing-parameter complaint.
-      it('should treat apiKey as the only required credential', async () => {
+      // apiKey is the only credential, and it comes from the connection — a
+      // call with no arguments must succeed, not error with a missing-parameter
+      // complaint.
+      it('should treat the connection apiKey as the only required credential', async () => {
         const res = await request(testServer.baseUrl)
           .post('/mcp')
           .set('Content-Type', 'application/json')
@@ -649,7 +646,6 @@ describe('Paubox MCP Server', () => {
             params: {
               name: 'validate_credentials',
               arguments: {
-                apiKey: 'pk_test_valid_api_key_1234567890'
               }
             }
           });

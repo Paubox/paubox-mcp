@@ -5,6 +5,7 @@ import { z } from "zod"
 import { validateFormId } from "./validate-form-id.js"
 import { normalizeAttachments, chooseHtmlBody, type EmailAttachment } from "./email-body.js"
 import { CLIENT_VERSION, instrumentToolRegistration, pauboxFetch } from "./client-identity.js"
+import { registerAnnotatedTools } from "./tool-annotations.js"
 import {
   FEEDBACK_CATEGORIES,
   MESSAGE_MAX_LENGTH,
@@ -218,6 +219,10 @@ const server = new McpServer({ name: "paubox", version: "2.1.2" }) // x-release-
 // X-Paubox-Client-Command, and a failed Paubox request's id is appended to the
 // tool's error text so users can quote it to support.
 instrumentToolRegistration(server)
+
+// Every tool is registered with its title and read-only / destructive hints
+// from ./tool-annotations.ts; Claude uses them for permissions.
+registerAnnotatedTools(server)
 
 server.tool(
   "validate_credentials",

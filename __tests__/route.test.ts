@@ -24,7 +24,6 @@ describe('MCP Route Tests', () => {
       params: {
         name: "send_secure_email",
         arguments: {
-          apiKey: "test-api-key-1234567890",
           from: "test@example.com",
           to: ["recipient@example.com"],
           subject: "test subject",
@@ -68,7 +67,6 @@ describe('MCP Route Tests', () => {
       params: {
         name: "send_secure_email",
         arguments: {
-          apiKey: "test-api-key-1234567890",
           from: "test@example.com",
           to: ["recipient@example.com"],
           subject: "test subject",
@@ -115,7 +113,6 @@ describe('MCP Route Tests', () => {
       params: {
         name: "send_secure_email",
         arguments: {
-          apiKey: "test-api-key-1234567890",
           // Missing required fields: from, to, subject, message
         }
       }

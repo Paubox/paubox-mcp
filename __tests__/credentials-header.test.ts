@@ -1,7 +1,9 @@
 // Tests for Claude Connectors header-based credential support.
-// The apiKey can be passed via the x-paubox-api-key header instead of
-// (or in addition to) tool parameters. Only the apiKey authenticates —
-// legacy x-paubox-api-user headers are tolerated and ignored.
+// The apiKey comes only from the connection: the x-paubox-api-key header or
+// an OAuth Bearer token. Tools take no apiKey argument, and one sent anyway
+// is ignored, so a key never has to pass through the model's context. Only
+// the apiKey authenticates — legacy x-paubox-api-user headers are tolerated
+// and ignored.
 
 process.env.PAUBOX_API_KEY = 'test-key';
 
@@ -108,7 +110,7 @@ describe('Claude Connectors — header-based credentials', () => {
       });
     });
 
-    it('tool params take precedence over headers', async () => {
+    it('ignores an apiKey tool argument and uses the header', async () => {
       const headerKey = 'hdr_test_header_key_0987654321';
       const res = await request(testServer.baseUrl)
         .post('/mcp')
@@ -128,9 +130,9 @@ describe('Claude Connectors — header-based credentials', () => {
       if (match) {
         const data = JSON.parse(match[1]);
         expect(data.result).toBeDefined();
-        // The tool should use the param value, not the header value
-        expect(data.result.content[0].text).toContain(masked(VALID_API_KEY));
-        expect(data.result.content[0].text).not.toContain(masked(headerKey));
+        // The header key is used; the argument is dropped by the schema
+        expect(data.result.content[0].text).toContain(masked(headerKey));
+        expect(data.result.content[0].text).not.toContain(masked(VALID_API_KEY));
       }
     });
   });
@@ -183,18 +185,17 @@ describe('Claude Connectors — header-based credentials', () => {
     });
   });
 
-  describe('send_secure_email — param precedence over headers', () => {
-    it('uses the param apiKey over the header apiKey when both are provided', async () => {
-      // Headers carry a key that would be ignored; params carry a valid key.
-      // If params win, the tool proceeds past credential resolution to the
-      // API call. If resolution broke, the tool would return a missing-key error.
+  describe('send_secure_email — apiKey argument is ignored', () => {
+    it('authenticates with the header even when an apiKey argument is sent', async () => {
+      // A stale client may still send apiKey. The schema drops it; the
+      // header supplies the credential and the tool reaches the API call.
       const res = await request(testServer.baseUrl)
         .post('/mcp')
         .set('Content-Type', 'application/json')
         .set('Accept', 'application/json, text/event-stream')
-        .set('x-paubox-api-key', 'ignored-header-key')
+        .set('x-paubox-api-key', VALID_API_KEY)
         .send(mcpCall(20, 'send_secure_email', {
-          apiKey: VALID_API_KEY,
+          apiKey: 'ignored-argument-key',
           from: 'sender@example.com',
           to: ['recipient@example.com'],
           subject: 'Precedence Test',
@@ -259,15 +260,15 @@ describe('Claude Connectors — header-based credentials', () => {
     });
   });
 
-  describe('check_email_status — param precedence over headers', () => {
-    it('uses the param apiKey over the header apiKey when both are provided', async () => {
+  describe('check_email_status — apiKey argument is ignored', () => {
+    it('authenticates with the header even when an apiKey argument is sent', async () => {
       const res = await request(testServer.baseUrl)
         .post('/mcp')
         .set('Content-Type', 'application/json')
         .set('Accept', 'application/json, text/event-stream')
-        .set('x-paubox-api-key', 'ignored-header-key')
+        .set('x-paubox-api-key', VALID_API_KEY)
         .send(mcpCall(21, 'check_email_status', {
-          apiKey: VALID_API_KEY,
+          apiKey: 'ignored-argument-key',
           sourceTrackingId: 'test-tracking-id-for-precedence',
         }));
 
@@ -288,7 +289,7 @@ describe('Claude Connectors — header-based credentials', () => {
   });
 
   describe('tools/list schema', () => {
-    it('shows apiKey as optional and has no apiUser parameter in any tool', async () => {
+    it('has no apiKey or apiUser parameter in any tool', async () => {
       const res = await request(testServer.baseUrl)
         .post('/mcp')
         .set('Content-Type', 'application/json')
@@ -309,10 +310,9 @@ describe('Claude Connectors — header-based credentials', () => {
           const tools: any[] = data.result.tools;
           expect(tools.length).toBeGreaterThan(0);
           for (const tool of tools) {
-            const required: string[] = tool.inputSchema?.required ?? [];
-            expect(required).not.toContain('apiKey');
-            // apiUser has been removed from every tool schema entirely
+            // Credentials come from the connection only, never from tool arguments
             const properties = Object.keys(tool.inputSchema?.properties ?? {});
+            expect(properties).not.toContain('apiKey');
             expect(properties).not.toContain('apiUser');
           }
         }
