@@ -12,7 +12,12 @@ Fix any errors before considering the task complete.
 
 If you added, removed, or renamed a tool, update `tools.json` in the same
 change — `__tests__/mcp-server.test.ts` asserts the live `tools/list` matches it
-exactly and will fail CI otherwise. Then update the tool docs in both places:
+exactly and will fail CI otherwise. Add the tool to `TOOL_ANNOTATIONS` in
+`src/tool-annotations.ts` too, with a `title` and the right
+`readOnlyHint`/`destructiveHint`: `registerAnnotatedTools` throws at startup for an
+unclassified tool, and the Anthropic Connectors Directory rejects tools without
+annotations. Sends, deletes and overwrites are destructive (Claude always asks
+first); reads are read-only (they run without asking). Then update the tool docs in both places:
 
 - `README.md`, under Available Tools
 - `mcp-server/tools.mdx` in [`Paubox/pb_mintlify`](https://github.com/Paubox/pb_mintlify), which publishes to https://docs.paubox.com/mcp-server/tools

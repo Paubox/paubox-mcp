@@ -173,6 +173,10 @@ Add to `.cursor/mcp.json`:
 
 > **Note:** When connecting via the `@paubox/mcp` npm package (Claude Code / stdio), the API key comes from the `PAUBOX_API_KEY` environment variable set at install time — `apiKey` is not required in any tool call. When connecting via the hosted HTTP server (`https://mcp.paubox.com/mcp`), the API key is resolved from the `x-paubox-api-key` header or the OAuth token. No tool takes an `apiKey` parameter.
 
+### Tool annotations and permissions
+
+Every tool carries MCP annotations: a `title`, plus `readOnlyHint` or `destructiveHint`, `idempotentHint` and `openWorldHint`. Clients use them for permissions. In Claude, the 30 read-only tools (every `list_`, `get_`, `check_`, `export_` and `validate_` tool) can run without asking, and the 11 destructive tools always ask first. The destructive tools are every send, schedule, reschedule or cancel, every delete, and every update or archive of a live resource. The 9 additive writes (creating, copying, unarchiving or submitting) don't overwrite anything. The full table, with the reasoning, is in [`src/tool-annotations.ts`](src/tool-annotations.ts).
+
 ### validate_credentials
 
 Confirms that a Paubox API key is present and correctly formatted.
@@ -313,6 +317,11 @@ Which campaign send last month had the worst click rate, and who clicked the pri
 `__tests__/mcp-server.test.ts` calls `tools/list` and asserts the live set
 matches it exactly, so adding or removing a tool fails CI until the manifest is
 updated in the same change.
+
+A new tool also needs an entry in `TOOL_ANNOTATIONS` (`src/tool-annotations.ts`).
+Registration throws for a tool with no entry, so the server won't start and
+`__tests__/tool-annotations.test.ts` fails until the tool is deliberately
+classified as read-only, additive or destructive.
 
 When you update `tools.json`, update these too:
 
