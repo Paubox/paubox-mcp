@@ -1,15 +1,24 @@
 import { type NextRequest } from 'next/server'
-import { signAuthCode } from '../../../lib/oauth-jwt'
+import { sealSignIn, signAuthCode, SIGN_IN_TTL_SECONDS } from '../../../lib/oauth-jwt'
 import { getPublicOrigin } from '../../../lib/origin'
 import { checkPauboxCredentials } from '../../../lib/paubox-credentials'
+import {
+  buildApprovalUrl,
+  newPkcePair,
+  newState,
+  signInConfig,
+  signInCookie,
+  type SignInClient,
+} from '../../../lib/paubox-sign-in'
 
 // Exact matches only: /register accepts any client, so a pattern here would let
 // anyone point a real Paubox consent flow at their own callback.
-const ALLOWED_REDIRECT_URIS = new Set([
-  'https://claude.ai/api/mcp/auth_callback',
+// The client named on the approval page comes from here, never from /register.
+const ALLOWED_REDIRECT_URIS = new Map<string, SignInClient>([
+  ['https://claude.ai/api/mcp/auth_callback', 'claude'],
   // ChatGPT uses this fixed callback only for servers that advertise RFC 9207 `iss`.
-  'https://chatgpt.com/connector_platform_oauth_redirect',
-  'https://www.cursor.com/agents/mcp/oauth/callback',
+  ['https://chatgpt.com/connector_platform_oauth_redirect', 'chatgpt'],
+  ['https://www.cursor.com/agents/mcp/oauth/callback', 'cursor'],
 ])
 
 function isValidRedirectUri(uri: string): boolean {
@@ -59,6 +68,12 @@ interface FormParams {
 }
 
 function renderForm(p: FormParams): Response {
+  const hidden = `<input type="hidden" name="client_id"             value="${escapeHtml(p.clientId)}">
+      <input type="hidden" name="redirect_uri"          value="${escapeHtml(p.redirectUri)}">
+      <input type="hidden" name="state"                 value="${escapeHtml(p.state)}">
+      <input type="hidden" name="code_challenge"        value="${escapeHtml(p.codeChallenge)}">
+      <input type="hidden" name="code_challenge_method" value="${escapeHtml(p.codeChallengeMethod)}">
+      <input type="hidden" name="response_type"         value="${escapeHtml(p.responseType)}">`
   const html = `<!DOCTYPE html>
 <html lang="en">
 <head>
@@ -152,6 +167,16 @@ function renderForm(p: FormParams): Response {
       transition: background 0.15s;
     }
     .btn-save:hover { background: #0247DC; }
+    .btn-sign-in { width: 100%; padding: 12px; font-size: 15px; }
+    .divider {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      margin: 24px 0;
+      font-size: 13px;
+      color: #888;
+    }
+    .divider::before, .divider::after { content: ''; flex: 1; border-top: 1px solid #E5E7EB; }
   </style>
 </head>
 <body>
@@ -163,13 +188,15 @@ function renderForm(p: FormParams): Response {
 
     ${p.error ? `<div class="error-banner">${escapeHtml(p.error)}</div>` : ''}
 
+    ${signInConfig() ? `<form method="POST" action="/oauth/authorize">
+      ${hidden}
+      <input type="hidden" name="method" value="sign_in">
+      <button type="submit" class="btn-save btn-sign-in">Sign In with Paubox</button>
+    </form>
+    <div class="divider">Or use an API key</div>` : ''}
+
     <form method="POST" action="/oauth/authorize">
-      <input type="hidden" name="client_id"             value="${escapeHtml(p.clientId)}">
-      <input type="hidden" name="redirect_uri"          value="${escapeHtml(p.redirectUri)}">
-      <input type="hidden" name="state"                 value="${escapeHtml(p.state)}">
-      <input type="hidden" name="code_challenge"        value="${escapeHtml(p.codeChallenge)}">
-      <input type="hidden" name="code_challenge_method" value="${escapeHtml(p.codeChallengeMethod)}">
-      <input type="hidden" name="response_type"         value="${escapeHtml(p.responseType)}">
+      ${hidden}
 
       <div class="field">
         <label>Paubox API Key <span class="required">(Required)</span></label>
@@ -277,6 +304,38 @@ export async function POST(request: NextRequest) {
   // fails at the authorize step rather than minting an unredeemable code.
   if (!codeChallenge || codeChallengeMethod !== 'S256') {
     return new Response('invalid_request', { status: 400 })
+  }
+
+  if (formData.get('method') === 'sign_in') {
+    // Only our own button may start sign-in, so another site can't skip this
+    // page and drop the user straight onto the approval page.
+    const site = request.headers.get('sec-fetch-site')
+    if (site && site !== 'same-origin') return new Response('invalid_request', { status: 403 })
+    const config = signInConfig()
+    if (!config) return new Response('sign_in_unavailable', { status: 400 })
+    const pkce = newPkcePair()
+    const signInState = newState()
+    const cookie = await sealSignIn({
+      verifier: pkce.verifier,
+      state: signInState,
+      redirectUri,
+      clientState: state,
+      codeChallenge,
+    })
+    // ponytail: one cookie per browser, so a second concurrent sign-in replaces the first.
+    return new Response(null, {
+      status: 302,
+      headers: {
+        Location: buildApprovalUrl(
+          config,
+          ALLOWED_REDIRECT_URIS.get(redirectUri) ?? 'local',
+          pkce.challenge,
+          signInState,
+        ),
+        'Set-Cookie': signInCookie(cookie, SIGN_IN_TTL_SECONDS),
+        'Cache-Control': 'no-store',
+      },
+    })
   }
 
   if (!apiKey) {
