@@ -1,11 +1,21 @@
 import { type NextRequest } from 'next/server'
 import { signAuthCode } from '../../../lib/oauth-jwt'
+import { getPublicOrigin } from '../../../lib/origin'
 import { checkPauboxCredentials } from '../../../lib/paubox-credentials'
+
+// Exact matches only: /register accepts any client, so a pattern here would let
+// anyone point a real Paubox consent flow at their own callback.
+const ALLOWED_REDIRECT_URIS = new Set([
+  'https://claude.ai/api/mcp/auth_callback',
+  // ChatGPT uses this fixed callback only for servers that advertise RFC 9207 `iss`.
+  'https://chatgpt.com/connector_platform_oauth_redirect',
+  'https://www.cursor.com/agents/mcp/oauth/callback',
+])
 
 function isValidRedirectUri(uri: string): boolean {
   try {
     const url = new URL(uri)
-    if (uri === 'https://claude.ai/api/mcp/auth_callback') return true
+    if (ALLOWED_REDIRECT_URIS.has(uri)) return true
     if (
       (url.hostname === 'localhost' || url.hostname === '127.0.0.1') &&
       url.protocol === 'http:'
@@ -44,6 +54,7 @@ interface FormParams {
   codeChallenge: string
   codeChallengeMethod: string
   responseType: string
+  issuer: string
   error?: string
 }
 
@@ -182,6 +193,7 @@ function renderForm(p: FormParams): Response {
           var url = new URL(redirectUri);
           url.searchParams.set('error', 'access_denied');
           if (state) url.searchParams.set('state', state);
+          url.searchParams.set('iss', '${escapeJs(p.issuer)}');
           window.location.href = url.toString();
           return;
         } catch (e) { /* fall through */ }
@@ -233,6 +245,7 @@ export async function GET(request: NextRequest) {
     codeChallenge,
     codeChallengeMethod,
     responseType,
+    issuer: getPublicOrigin(request),
   })
 }
 
@@ -255,6 +268,7 @@ export async function POST(request: NextRequest) {
   const codeChallengeMethod = formData.get('code_challenge_method')?.toString() ?? 'S256'
   const responseType = formData.get('response_type')?.toString() ?? 'code'
   const apiKey = formData.get('apiKey')?.toString().trim() ?? ''
+  const issuer = getPublicOrigin(request)
 
   if (!isValidRedirectUri(redirectUri)) {
     return new Response('invalid_redirect_uri', { status: 400 })
@@ -267,7 +281,7 @@ export async function POST(request: NextRequest) {
 
   if (!apiKey) {
     return renderForm({
-      clientId, redirectUri, state, codeChallenge, codeChallengeMethod, responseType,
+      clientId, redirectUri, state, codeChallenge, codeChallengeMethod, responseType, issuer,
       error: 'API Key is required.',
     })
   }
@@ -278,7 +292,7 @@ export async function POST(request: NextRequest) {
   const credCheck = await checkPauboxCredentials(apiKey)
   if (!credCheck.ok) {
     return renderForm({
-      clientId, redirectUri, state, codeChallenge, codeChallengeMethod, responseType,
+      clientId, redirectUri, state, codeChallenge, codeChallengeMethod, responseType, issuer,
       error: credCheck.reason,
     })
   }
@@ -288,6 +302,7 @@ export async function POST(request: NextRequest) {
   const callbackUrl = new URL(redirectUri)
   callbackUrl.searchParams.set('code', code)
   if (state) callbackUrl.searchParams.set('state', state)
+  callbackUrl.searchParams.set('iss', issuer)
 
   return Response.redirect(callbackUrl.toString(), 302)
 }

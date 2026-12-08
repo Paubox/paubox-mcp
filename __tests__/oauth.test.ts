@@ -15,6 +15,7 @@ process.env.PAUBOX_API_KEY = 'test-key'
 import { createHash, randomUUID } from 'crypto'
 import { EncryptJWT, jwtDecrypt } from 'jose'
 import request from 'supertest'
+import { runInNewContext } from 'vm'
 import {
   ACCESS_TOKEN_TTL_SECONDS,
   signAccessToken,
@@ -170,6 +171,13 @@ describe('GET /.well-known/oauth-authorization-server', () => {
     expect(body.token_endpoint_auth_methods_supported).toContain('none')
     expect(body.grant_types_supported).toContain('refresh_token')
   })
+
+  it('advertises RFC 9207 iss support, which ChatGPT requires before it uses its fixed callback', async () => {
+    const res = await request(testServer.baseUrl)
+      .get('/.well-known/oauth-authorization-server')
+
+    expect(JSON.parse(res.text).authorization_response_iss_parameter_supported).toBe(true)
+  })
 })
 
 // ─── /oauth/authorize ─────────────────────────────────────────────────────────
@@ -307,6 +315,159 @@ describe('POST /oauth/authorize', () => {
       })
 
     expect(res.status).toBe(400)
+  })
+})
+
+// ─── RFC 9207 iss and the ChatGPT and Cursor callbacks ────────────────────────
+
+const CHATGPT_REDIRECT = 'https://chatgpt.com/connector_platform_oauth_redirect'
+const CURSOR_REDIRECT = 'https://www.cursor.com/agents/mcp/oauth/callback'
+const LOAD_BALANCER_HEADERS = { Host: 'mcp.paubox.com', 'X-Forwarded-Proto': 'https' }
+
+async function metadataIssuer(headers: Record<string, string> = {}): Promise<string> {
+  const res = await request(testServer.baseUrl)
+    .get('/.well-known/oauth-authorization-server')
+    .set(headers)
+  return JSON.parse(res.text).issuer
+}
+
+// Runs the form's inline Cancel handler against a stub window and returns where
+// it would send the browser.
+function cancelTarget(html: string): URL {
+  const start = html.indexOf('<script>') + '<script>'.length
+  const script = html.slice(start, html.indexOf('</script>', start))
+  const window = { location: { href: '' } }
+  runInNewContext(`${script}\nhandleCancel()`, { window, URL })
+  return new URL(window.location.href)
+}
+
+function approve(redirectUri: string, headers: Record<string, string> = {}) {
+  return request(testServer.baseUrl)
+    .post('/oauth/authorize')
+    .set(headers)
+    .type('form')
+    .send({
+      redirect_uri: redirectUri,
+      state: 'iss-state',
+      code_challenge: TEST_CODE_CHALLENGE,
+      code_challenge_method: 'S256',
+      response_type: 'code',
+      apiKey: 'pk_test_valid_api_key_1234567890',
+    })
+}
+
+describe('/oauth/authorize — RFC 9207 iss parameter', () => {
+  it('adds iss, equal to the metadata issuer, to the code redirect', async () => {
+    const res = await approve(LOCALHOST_REDIRECT)
+
+    expect(res.status).toBe(302)
+    const callback = new URL(res.headers['location'] as string)
+    expect(callback.searchParams.get('code')).toEqual(expect.any(String))
+    expect(callback.searchParams.get('iss')).toBe(await metadataIssuer())
+  })
+
+  it('uses the public origin for iss behind a load balancer, matching the metadata issuer', async () => {
+    const res = await approve(LOCALHOST_REDIRECT, LOAD_BALANCER_HEADERS)
+
+    const callback = new URL(res.headers['location'] as string)
+    expect(callback.searchParams.get('iss')).toBe('https://mcp.paubox.com')
+    expect(await metadataIssuer(LOAD_BALANCER_HEADERS)).toBe('https://mcp.paubox.com')
+  })
+
+  it('adds iss to the access_denied redirect the Cancel button sends', async () => {
+    const res = await request(testServer.baseUrl)
+      .get('/oauth/authorize')
+      .set(LOAD_BALANCER_HEADERS)
+      .query({
+        response_type: 'code',
+        redirect_uri: LOCALHOST_REDIRECT,
+        state: 'cancel-state',
+        code_challenge: TEST_CODE_CHALLENGE,
+        code_challenge_method: 'S256',
+      })
+
+    expect(res.status).toBe(200)
+    const target = cancelTarget(res.text)
+    expect(`${target.origin}${target.pathname}`).toBe(LOCALHOST_REDIRECT)
+    expect(target.searchParams.get('error')).toBe('access_denied')
+    expect(target.searchParams.get('state')).toBe('cancel-state')
+    expect(target.searchParams.get('iss')).toBe(await metadataIssuer(LOAD_BALANCER_HEADERS))
+  })
+
+  it('keeps iss on Cancel after the form re-renders for a missing key', async () => {
+    const res = await request(testServer.baseUrl)
+      .post('/oauth/authorize')
+      .set(LOAD_BALANCER_HEADERS)
+      .type('form')
+      .send({
+        redirect_uri: LOCALHOST_REDIRECT,
+        state: 'retry-state',
+        code_challenge: TEST_CODE_CHALLENGE,
+        code_challenge_method: 'S256',
+        response_type: 'code',
+        apiKey: '',
+      })
+
+    expect(res.status).toBe(200)
+    expect(res.text).toContain('API Key is required.')
+    expect(cancelTarget(res.text).searchParams.get('iss')).toBe(await metadataIssuer(LOAD_BALANCER_HEADERS))
+  })
+})
+
+describe('/oauth/authorize — ChatGPT and Cursor callbacks', () => {
+  it.each([
+    ['ChatGPT', CHATGPT_REDIRECT],
+    ['Cursor', CURSOR_REDIRECT],
+  ])('renders the form for %s\'s fixed callback', async (_client: string, redirectUri: string) => {
+    const res = await request(testServer.baseUrl)
+      .get('/oauth/authorize')
+      .query({
+        response_type: 'code',
+        redirect_uri: redirectUri,
+        code_challenge: TEST_CODE_CHALLENGE,
+        code_challenge_method: 'S256',
+      })
+
+    expect(res.status).toBe(200)
+    expect(res.text).toContain('Configure Paubox')
+  })
+
+  it.each([
+    ['ChatGPT', CHATGPT_REDIRECT],
+    ['Cursor', CURSOR_REDIRECT],
+  ])('redirects the code and iss to %s, and the code redeems for a token there', async (_client: string, redirectUri: string) => {
+    const res = await approve(redirectUri)
+
+    expect(res.status).toBe(302)
+    const callback = new URL(res.headers['location'] as string)
+    expect(`${callback.origin}${callback.pathname}`).toBe(redirectUri)
+    expect(callback.searchParams.get('iss')).toBe(await metadataIssuer())
+
+    const token = await request(testServer.baseUrl)
+      .post('/oauth/token')
+      .type('form')
+      .send({
+        grant_type: 'authorization_code',
+        code: callback.searchParams.get('code'),
+        code_verifier: TEST_CODE_VERIFIER,
+        redirect_uri: redirectUri,
+      })
+    expect(token.status).toBe(200)
+  })
+
+  it.each([
+    ['its per-connection callback', 'https://chatgpt.com/connector/oauth/abc123'],
+    ['an extra path segment', `${CHATGPT_REDIRECT}/extra`],
+    ['a query string', `${CHATGPT_REDIRECT}?next=https://evil.example.com`],
+    ['plain http', 'http://chatgpt.com/connector_platform_oauth_redirect'],
+    ['a look-alike host', 'https://chatgpt.com.evil.example.com/connector_platform_oauth_redirect'],
+    ['Cursor\'s path on a look-alike host', 'https://www.cursor.com.evil.example.com/agents/mcp/oauth/callback'],
+    ['Cursor\'s callback with an extra path segment', `${CURSOR_REDIRECT}/extra`],
+  ])('rejects a client callback with %s', async (_label: string, redirectUri: string) => {
+    const res = await approve(redirectUri)
+
+    expect(res.status).toBe(400)
+    expect(res.text).toBe('invalid_redirect_uri')
   })
 })
 
