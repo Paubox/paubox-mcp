@@ -1,7 +1,6 @@
 import next from 'next';
 import http from 'http';
 import type { AddressInfo } from 'net';
-import '../lib/paubox-proxy';
 
 // Standard auth headers for tests that need transport-level auth but aren't
 // testing credential resolution specifically. The API key alone
