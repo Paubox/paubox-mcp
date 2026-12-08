@@ -75,8 +75,10 @@ PAUBOX_CUSTOM_BASE_URL=http://localhost:8080
 
 # For staging environment
 PAUBOX_PROXY_ENABLED=true
-PAUBOX_CUSTOM_BASE_URL=https://staging-api.paubox.com
+PAUBOX_CUSTOM_BASE_URL=https://api.staging.paubox.net
 ```
+
+Staging resolves to a private address, so it is reachable only from the Paubox network or VPN. Its certificate is issued by Paubox's internal certificate authority, which Node does not trust by default: point `NODE_EXTRA_CA_CERTS` at that CA's PEM file. Keys only work in the environment that issued them, so use a key created in the staging dashboard.
 
 ### Implementation Details
 
