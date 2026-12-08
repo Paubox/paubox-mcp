@@ -3,6 +3,7 @@ import { z } from "zod"
 import { createMcpHandler } from "mcp-handler"
 import axios from 'axios'
 import * as Sentry from '@sentry/nextjs'
+import { registerAnnotatedTools } from '../../lib/tool-annotations'
 import { installAxiosIdentity, instrumentToolRegistration, reportToolFailure } from '../../lib/client-identity'
 import { verifyAccessToken } from '../../lib/oauth-jwt'
 import { getPublicOrigin } from '../../lib/origin'
@@ -31,16 +32,19 @@ type RequestCredentials = {
 
 const credentialsStorage = new AsyncLocalStorage<RequestCredentials>()
 
-function resolveCredentials(params: { apiKey?: string }) {
+// Credentials come only from the connection (OAuth Bearer token or the
+// x-paubox-api-key header), never from tool arguments: a key passed as a
+// tool argument travels through the model's context.
+function resolveCredentials() {
   const stored = credentialsStorage.getStore()
   return {
-    apiKey: params.apiKey || stored?.apiKey || '',
+    apiKey: stored?.apiKey || '',
   }
 }
 
-const MISSING_CREDENTIALS_ERROR = "❌ API key required. Reconnect the Paubox connector in your client (Claude → Settings → Integrations → Paubox) to re-enter your API key, or pass apiKey as a tool parameter, or set the x-paubox-api-key header."
+const MISSING_CREDENTIALS_ERROR = "❌ API key required. Reconnect the Paubox connector in your client (Claude → Settings → Integrations → Paubox) to re-enter your API key, or set the x-paubox-api-key header."
 
-const MISSING_FORMS_API_KEY_ERROR = "❌ API key required. Forms management tools need an apiKey carrying the \"forms\" scope — scoped API keys are managed in the Paubox admin dashboard. Reconnect the Paubox connector in your client (Claude → Settings → Integrations → Paubox), or pass apiKey as a tool parameter, or set the x-paubox-api-key header."
+const MISSING_FORMS_API_KEY_ERROR = "❌ API key required. Forms management tools need an API key carrying the \"forms\" scope — scoped API keys are managed in the Paubox admin dashboard. Reconnect the Paubox connector in your client (Claude → Settings → Integrations → Paubox), or set the x-paubox-api-key header."
 
 // Trim heavy fields (form_html/form_css/form_json) out of list output so the
 // model sees a compact summary; get_form returns the full field schema.
@@ -84,7 +88,7 @@ const trimSubmission = (submission: FormSubmission) => {
 const formsFailureText = (action: string, error: unknown) =>
   `❌ Failed to ${action}: ${error instanceof Error ? error.message : 'Unknown error occurred'}`
 
-const MISSING_MARKETING_API_KEY_ERROR = "❌ API key required. Marketing tools use the same Paubox API key as the email tools. Reconnect the Paubox connector in your client (Claude → Settings → Integrations → Paubox), or pass apiKey as a tool parameter, or set the x-paubox-api-key header."
+const MISSING_MARKETING_API_KEY_ERROR = "❌ API key required. Marketing tools use the same Paubox API key as the email tools. Reconnect the Paubox connector in your client (Claude → Settings → Integrations → Paubox), or set the x-paubox-api-key header."
 
 const marketingFailureText = (action: string, error: unknown) =>
   `❌ Failed to ${action}: ${error instanceof Error ? error.message : 'Unknown error occurred'}`
@@ -113,15 +117,17 @@ const mcpHandler = createMcpHandler(
           return run()
         }),
     })
+    // Every tool is registered with its title and read-only / destructive
+    // hints from src/tool-annotations.ts; Claude uses them for permissions.
+    registerAnnotatedTools(server)
     server.tool(
       "validate_credentials",
       "Validate Paubox API credentials before sending email",
       {
-        apiKey: z.string().min(10, "API key must be at least 10 characters").optional(),
       },
-      async ({ apiKey: paramKey }: { apiKey?: string }) => {
+      async () => {
         try {
-          const { apiKey } = resolveCredentials({ apiKey: paramKey })
+          const { apiKey } = resolveCredentials()
           if (!apiKey) {
             return { content: [{ type: "text", text: MISSING_CREDENTIALS_ERROR }] }
           }
@@ -161,7 +167,6 @@ const mcpHandler = createMcpHandler(
       "send_secure_email",
       "Send a secure, HIPAA-compliant email using Paubox with your API credentials",
       {
-        apiKey: z.string().optional(),
         from: z.string(),
         to: z.array(z.string()),
         subject: z.string(),
@@ -183,8 +188,7 @@ const mcpHandler = createMcpHandler(
         idempotencyKey: z.string().min(1).max(255).regex(/^[\x21-\x7e]+$/, "Must be printable ASCII with no spaces").optional().describe("Optional key that makes this send safe to retry. Derive it from the task, e.g. \"results-<recordId>\" or \"<workflowId>-<contactId>-<step>\", and pass the same key if you retry this call after an error or timeout: Paubox then returns the original Source Tracking ID instead of sending a second email. Use a new key for each new message; reusing a key with different content is rejected. 1-255 printable ASCII characters, no spaces."),
         externalId: z.string().min(1).max(255).optional().describe("Optional ID of the recipient's record in your own system, e.g. a CRM contact ID such as \"ghl:contact:551\". Returned by check_email_status. Must not contain PHI: no names, MRNs or dates of birth."),
       },
-      async ({ apiKey: paramKey, from, to, subject, message, html, cc, bcc, forceSecureNotification, attachments, idempotencyKey, externalId }: {
-        apiKey?: string;
+      async ({ from, to, subject, message, html, cc, bcc, forceSecureNotification, attachments, idempotencyKey, externalId }: {
         from: string;
         to: string[];
         subject: string;
@@ -198,7 +202,7 @@ const mcpHandler = createMcpHandler(
         externalId?: string;
       }) => {
         try {
-          const { apiKey } = resolveCredentials({ apiKey: paramKey })
+          const { apiKey } = resolveCredentials()
           if (!apiKey) {
             return { content: [{ type: "text", text: MISSING_CREDENTIALS_ERROR }] }
           }
@@ -250,15 +254,13 @@ const mcpHandler = createMcpHandler(
       "check_email_status",
       "Check the delivery status of a previously sent email using its Source Tracking ID",
       {
-        apiKey: z.string().optional(),
         sourceTrackingId: z.string().min(1, "Source Tracking ID is required"),
       },
-      async ({ apiKey: paramKey, sourceTrackingId }: {
-        apiKey?: string;
+      async ({ sourceTrackingId }: {
         sourceTrackingId: string;
       }) => {
         try {
-          const { apiKey } = resolveCredentials({ apiKey: paramKey })
+          const { apiKey } = resolveCredentials()
           if (!apiKey) {
             return { content: [{ type: "text", text: MISSING_CREDENTIALS_ERROR }] }
           }
@@ -293,7 +295,6 @@ const mcpHandler = createMcpHandler(
       "schedule_email",
       "Schedule a secure, HIPAA-compliant email for future delivery using Paubox",
       {
-        apiKey: z.string().optional(),
         from: z.string(),
         to: z.array(z.string()),
         subject: z.string(),
@@ -314,8 +315,7 @@ const mcpHandler = createMcpHandler(
           .optional()
           .describe("Optional file attachments (base64-encoded; 25 MB total limit)"),
       },
-      async ({ apiKey: paramKey, from, to, subject, message, html, scheduledAt, cc, bcc, forceSecureNotification, attachments }: {
-        apiKey?: string;
+      async ({ from, to, subject, message, html, scheduledAt, cc, bcc, forceSecureNotification, attachments }: {
         from: string;
         to: string[];
         subject: string;
@@ -328,7 +328,7 @@ const mcpHandler = createMcpHandler(
         attachments?: EmailAttachment[];
       }) => {
         try {
-          const { apiKey } = resolveCredentials({ apiKey: paramKey })
+          const { apiKey } = resolveCredentials()
           if (!apiKey) {
             return { content: [{ type: "text", text: MISSING_CREDENTIALS_ERROR }] }
           }
@@ -375,15 +375,13 @@ const mcpHandler = createMcpHandler(
       "get_scheduled_email",
       "Check the status of a scheduled email using its Source Tracking ID",
       {
-        apiKey: z.string().optional(),
         sourceTrackingId: z.string().min(1, "Source Tracking ID is required"),
       },
-      async ({ apiKey: paramKey, sourceTrackingId }: {
-        apiKey?: string;
+      async ({ sourceTrackingId }: {
         sourceTrackingId: string;
       }) => {
         try {
-          const { apiKey } = resolveCredentials({ apiKey: paramKey })
+          const { apiKey } = resolveCredentials()
           if (!apiKey) {
             return { content: [{ type: "text", text: MISSING_CREDENTIALS_ERROR }] }
           }
@@ -415,17 +413,15 @@ const mcpHandler = createMcpHandler(
       "reschedule_email",
       "Change the scheduled delivery time of a pending email",
       {
-        apiKey: z.string().optional(),
         sourceTrackingId: z.string().min(1, "Source Tracking ID is required"),
         scheduledAt: z.string().describe("New ISO 8601 datetime for when the email should be sent"),
       },
-      async ({ apiKey: paramKey, sourceTrackingId, scheduledAt }: {
-        apiKey?: string;
+      async ({ sourceTrackingId, scheduledAt }: {
         sourceTrackingId: string;
         scheduledAt: string;
       }) => {
         try {
-          const { apiKey } = resolveCredentials({ apiKey: paramKey })
+          const { apiKey } = resolveCredentials()
           if (!apiKey) {
             return { content: [{ type: "text", text: MISSING_CREDENTIALS_ERROR }] }
           }
@@ -457,15 +453,13 @@ const mcpHandler = createMcpHandler(
       "cancel_scheduled_email",
       "Cancel a scheduled email that has not yet been sent",
       {
-        apiKey: z.string().optional(),
         sourceTrackingId: z.string().min(1, "Source Tracking ID is required"),
       },
-      async ({ apiKey: paramKey, sourceTrackingId }: {
-        apiKey?: string;
+      async ({ sourceTrackingId }: {
         sourceTrackingId: string;
       }) => {
         try {
-          const { apiKey } = resolveCredentials({ apiKey: paramKey })
+          const { apiKey } = resolveCredentials()
           if (!apiKey) {
             return { content: [{ type: "text", text: MISSING_CREDENTIALS_ERROR }] }
           }
@@ -498,12 +492,11 @@ const mcpHandler = createMcpHandler(
       "Retrieve metadata and field schema for a Paubox Form by its UUID. Returns the form title, description, field definitions (form_json), and status. Works without credentials for active forms; when an API key with the \"forms\" scope is available, inactive and archived forms are retrievable too.",
       {
         formId: z.string().min(1, "Form ID is required"),
-        apiKey: z.string().optional().describe("Paubox API key with the \"forms\" scope (optional — enables retrieving inactive/archived forms)"),
       },
-      async ({ formId, apiKey: paramKey }: { formId: string; apiKey?: string }) => {
+      async ({ formId }: { formId: string }) => {
         try {
           const safeFormId = validateFormId(formId, 'formId')
-          const { apiKey } = resolveCredentials({ apiKey: paramKey })
+          const { apiKey } = resolveCredentials()
           let form
           if (apiKey) {
             const client = createFormsClient({ apiKey })
@@ -621,7 +614,6 @@ const mcpHandler = createMcpHandler(
       "list_forms",
       "List Paubox Forms for a customer. Requires an API key with the \"forms\" scope. Supports search, filtering by active/archived status, ordering, and pagination.",
       {
-        apiKey: z.string().optional().describe("Paubox API key with the \"forms\" scope"),
         customerId: z.number().int().optional().describe("Paubox customer ID the forms belong to (defaults to the API key's customer)"),
         search: z.string().optional().describe("Search text matched against form title and description"),
         formId: z.string().optional().describe("Filter to a specific form UUID"),
@@ -632,8 +624,7 @@ const mcpHandler = createMcpHandler(
         page: z.number().int().min(1).optional().describe("Page number (default 1)"),
         items: z.number().int().min(1).max(100).optional().describe("Items per page (default 50, max 100)"),
       },
-      async ({ apiKey: paramKey, customerId, search, formId, archived, active, orderBy, order, page, items }: {
-        apiKey?: string;
+      async ({ customerId, search, formId, archived, active, orderBy, order, page, items }: {
         customerId?: number;
         search?: string;
         formId?: string;
@@ -645,7 +636,7 @@ const mcpHandler = createMcpHandler(
         items?: number;
       }) => {
         try {
-          const { apiKey } = resolveCredentials({ apiKey: paramKey })
+          const { apiKey } = resolveCredentials()
           if (!apiKey) {
             return { content: [{ type: "text", text: MISSING_FORMS_API_KEY_ERROR }] }
           }
@@ -672,7 +663,6 @@ const mcpHandler = createMcpHandler(
       "create_form",
       "Create a new Paubox Form. Requires an API key with the \"forms\" scope. Provide the form title, field schema (formJson), and the customer ID that owns the form.",
       {
-        apiKey: z.string().optional().describe("Paubox API key with the \"forms\" scope"),
         title: z.string().min(1, "Title is required").describe("Form title"),
         formJson: z.union([z.record(z.string(), z.unknown()), z.string()]).describe("Form field schema as a JSON object (form_json). Pass the object itself; a JSON-encoded string will be parsed."),
         customerId: z.number().int().describe("Paubox customer ID that owns the form"),
@@ -687,8 +677,7 @@ const mcpHandler = createMcpHandler(
         active: z.boolean().optional().describe("Whether the form is active (default false)"),
         version: z.number().int().optional().describe("Form version (default 1)"),
       },
-      async ({ apiKey: paramKey, title, formJson, customerId, description, formHtml, formCss, recipient, signable, signatureConfirmationLabel, subscriptionListId, type, active, version }: {
-        apiKey?: string;
+      async ({ title, formJson, customerId, description, formHtml, formCss, recipient, signable, signatureConfirmationLabel, subscriptionListId, type, active, version }: {
         title: string;
         formJson: unknown;
         customerId: number;
@@ -704,7 +693,7 @@ const mcpHandler = createMcpHandler(
         version?: number;
       }) => {
         try {
-          const { apiKey } = resolveCredentials({ apiKey: paramKey })
+          const { apiKey } = resolveCredentials()
           if (!apiKey) {
             return { content: [{ type: "text", text: MISSING_FORMS_API_KEY_ERROR }] }
           }
@@ -745,7 +734,6 @@ const mcpHandler = createMcpHandler(
       "update_form",
       "Update an existing Paubox Form. Requires an API key with the \"forms\" scope. Only the fields you provide are changed; omitted fields stay unchanged.",
       {
-        apiKey: z.string().optional().describe("Paubox API key with the \"forms\" scope"),
         formId: z.string().min(1, "Form ID is required").describe("UUID of the form to update"),
         title: z.string().optional().describe("New form title"),
         description: z.string().optional().describe("New form description"),
@@ -755,8 +743,7 @@ const mcpHandler = createMcpHandler(
         active: z.boolean().optional().describe("Set the form's active status"),
         subscriptionListId: z.string().optional().describe("Subscription list ID to add submitters to"),
       },
-      async ({ apiKey: paramKey, formId, title, description, formJson, vanityUrl, recipient, active, subscriptionListId }: {
-        apiKey?: string;
+      async ({ formId, title, description, formJson, vanityUrl, recipient, active, subscriptionListId }: {
         formId: string;
         title?: string;
         description?: string;
@@ -767,7 +754,7 @@ const mcpHandler = createMcpHandler(
         subscriptionListId?: string;
       }) => {
         try {
-          const { apiKey } = resolveCredentials({ apiKey: paramKey })
+          const { apiKey } = resolveCredentials()
           if (!apiKey) {
             return { content: [{ type: "text", text: MISSING_FORMS_API_KEY_ERROR }] }
           }
@@ -792,12 +779,11 @@ const mcpHandler = createMcpHandler(
       "archive_form",
       "Archive a Paubox Form (sets archived=true and active=false). Requires an API key with the \"forms\" scope.",
       {
-        apiKey: z.string().optional().describe("Paubox API key with the \"forms\" scope"),
         formId: z.string().min(1, "Form ID is required").describe("UUID of the form to archive"),
       },
-      async ({ apiKey: paramKey, formId }: { apiKey?: string; formId: string }) => {
+      async ({ formId }: { formId: string }) => {
         try {
-          const { apiKey } = resolveCredentials({ apiKey: paramKey })
+          const { apiKey } = resolveCredentials()
           if (!apiKey) {
             return { content: [{ type: "text", text: MISSING_FORMS_API_KEY_ERROR }] }
           }
@@ -814,12 +800,11 @@ const mcpHandler = createMcpHandler(
       "unarchive_form",
       "Unarchive a previously archived Paubox Form. Requires an API key with the \"forms\" scope.",
       {
-        apiKey: z.string().optional().describe("Paubox API key with the \"forms\" scope"),
         formId: z.string().min(1, "Form ID is required").describe("UUID of the form to unarchive"),
       },
-      async ({ apiKey: paramKey, formId }: { apiKey?: string; formId: string }) => {
+      async ({ formId }: { formId: string }) => {
         try {
-          const { apiKey } = resolveCredentials({ apiKey: paramKey })
+          const { apiKey } = resolveCredentials()
           if (!apiKey) {
             return { content: [{ type: "text", text: MISSING_FORMS_API_KEY_ERROR }] }
           }
@@ -836,13 +821,12 @@ const mcpHandler = createMcpHandler(
       "copy_form",
       "Duplicate an existing Paubox Form under a new title. Requires an API key with the \"forms\" scope.",
       {
-        apiKey: z.string().optional().describe("Paubox API key with the \"forms\" scope"),
         formId: z.string().min(1, "Form ID is required").describe("UUID of the form to copy"),
         title: z.string().min(1, "Title is required").describe("Title for the new copy"),
       },
-      async ({ apiKey: paramKey, formId, title }: { apiKey?: string; formId: string; title: string }) => {
+      async ({ formId, title }: { formId: string; title: string }) => {
         try {
-          const { apiKey } = resolveCredentials({ apiKey: paramKey })
+          const { apiKey } = resolveCredentials()
           if (!apiKey) {
             return { content: [{ type: "text", text: MISSING_FORMS_API_KEY_ERROR }] }
           }
@@ -866,12 +850,11 @@ const mcpHandler = createMcpHandler(
       "get_form_stats",
       "Get aggregate Paubox Forms statistics: active form count, total submission count, and submissions in the last 7 days. Requires an API key with the \"forms\" scope.",
       {
-        apiKey: z.string().optional().describe("Paubox API key with the \"forms\" scope"),
         customerId: z.number().int().optional().describe("Paubox customer ID (defaults to the API key's customer)"),
       },
-      async ({ apiKey: paramKey, customerId }: { apiKey?: string; customerId?: number }) => {
+      async ({ customerId }: { customerId?: number }) => {
         try {
-          const { apiKey } = resolveCredentials({ apiKey: paramKey })
+          const { apiKey } = resolveCredentials()
           if (!apiKey) {
             return { content: [{ type: "text", text: MISSING_FORMS_API_KEY_ERROR }] }
           }
@@ -895,7 +878,6 @@ const mcpHandler = createMcpHandler(
       "list_form_submissions",
       "List submissions for a Paubox Form, with each submission's form_data parsed into structured key/value pairs. Requires an API key with the \"forms\" scope.",
       {
-        apiKey: z.string().optional().describe("Paubox API key with the \"forms\" scope"),
         formId: z.string().min(1, "Form ID is required").describe("UUID of the form"),
         submissionId: z.string().optional().describe("Filter to a single submission UUID"),
         orderBy: z.enum(["submitter_email"]).optional().describe("Sort field (default created_at)"),
@@ -903,8 +885,7 @@ const mcpHandler = createMcpHandler(
         page: z.number().int().min(1).optional().describe("Page number (default 1)"),
         items: z.number().int().min(1).max(100).optional().describe("Items per page (max 100)"),
       },
-      async ({ apiKey: paramKey, formId, submissionId, orderBy, order, page, items }: {
-        apiKey?: string;
+      async ({ formId, submissionId, orderBy, order, page, items }: {
         formId: string;
         submissionId?: string;
         orderBy?: "submitter_email";
@@ -913,7 +894,7 @@ const mcpHandler = createMcpHandler(
         items?: number;
       }) => {
         try {
-          const { apiKey } = resolveCredentials({ apiKey: paramKey })
+          const { apiKey } = resolveCredentials()
           if (!apiKey) {
             return { content: [{ type: "text", text: MISSING_FORMS_API_KEY_ERROR }] }
           }
@@ -942,13 +923,12 @@ const mcpHandler = createMcpHandler(
       "export_submissions_csv",
       "Export a Paubox Form's submissions as CSV text. Optionally export a single submission by ID. Requires an API key with the \"forms\" scope.",
       {
-        apiKey: z.string().optional().describe("Paubox API key with the \"forms\" scope"),
         formId: z.string().min(1, "Form ID is required").describe("UUID of the form"),
         submissionId: z.string().optional().describe("Export only this submission UUID"),
       },
-      async ({ apiKey: paramKey, formId, submissionId }: { apiKey?: string; formId: string; submissionId?: string }) => {
+      async ({ formId, submissionId }: { formId: string; submissionId?: string }) => {
         try {
-          const { apiKey } = resolveCredentials({ apiKey: paramKey })
+          const { apiKey } = resolveCredentials()
           if (!apiKey) {
             return { content: [{ type: "text", text: MISSING_FORMS_API_KEY_ERROR }] }
           }
@@ -976,13 +956,12 @@ const mcpHandler = createMcpHandler(
       "export_submission_pdf",
       "Export a single Paubox Form submission as a PDF, returned base64-encoded. Requires an API key with the \"forms\" scope.",
       {
-        apiKey: z.string().optional().describe("Paubox API key with the \"forms\" scope"),
         formId: z.string().min(1, "Form ID is required").describe("UUID of the form"),
         submissionId: z.string().min(1, "Submission ID is required").describe("UUID of the submission"),
       },
-      async ({ apiKey: paramKey, formId, submissionId }: { apiKey?: string; formId: string; submissionId: string }) => {
+      async ({ formId, submissionId }: { formId: string; submissionId: string }) => {
         try {
-          const { apiKey } = resolveCredentials({ apiKey: paramKey })
+          const { apiKey } = resolveCredentials()
           if (!apiKey) {
             return { content: [{ type: "text", text: MISSING_FORMS_API_KEY_ERROR }] }
           }
@@ -1028,11 +1007,10 @@ const mcpHandler = createMcpHandler(
       "validate_marketing_access",
       "Check whether this Paubox account has Email Marketing provisioned, and return the marketing customer profile (name, from_name, from_email, physical address, global unsubscribe setting). Run this first if other marketing tools report that no marketing customer was found.",
       {
-        apiKey: z.string().optional().describe("Paubox API key (same key as the email tools)"),
       },
-      async ({ apiKey: paramKey }: { apiKey?: string }) => {
+      async () => {
         try {
-          const { apiKey } = resolveCredentials({ apiKey: paramKey })
+          const { apiKey } = resolveCredentials()
           if (!apiKey) {
             return { content: [{ type: "text", text: MISSING_MARKETING_API_KEY_ERROR }] }
           }
@@ -1055,7 +1033,6 @@ const mcpHandler = createMcpHandler(
       "list_subscribers",
       "List Paubox Email Marketing subscribers. Supports full-text search, scoping to a subscription list or dynamic list, ordering, and pagination. Omit subscriptionListId to search the account's default \"All contacts\" list.",
       {
-        apiKey: z.string().optional().describe("Paubox API key (same key as the email tools)"),
         search: z.string().optional().describe("Search text; defaults to all subscribers"),
         subscriptionListId: z.number().int().positive().optional().describe("Restrict to a subscription list (integer ID from list_subscription_lists)"),
         dynamicListId: z.string().optional().describe("Restrict to a dynamic list (UUID from list_dynamic_lists)"),
@@ -1065,8 +1042,7 @@ const mcpHandler = createMcpHandler(
         items: z.number().int().min(1).max(200).optional().describe("Items per page (default 50, capped at 200 here to keep output readable)"),
         withStats: z.boolean().optional().describe("Include per-subscriber delivery statistics"),
       },
-      async ({ apiKey: paramKey, search, subscriptionListId, dynamicListId, orderBy, order, page, items, withStats }: {
-        apiKey?: string;
+      async ({ search, subscriptionListId, dynamicListId, orderBy, order, page, items, withStats }: {
         search?: string;
         subscriptionListId?: number;
         dynamicListId?: string;
@@ -1077,7 +1053,7 @@ const mcpHandler = createMcpHandler(
         withStats?: boolean;
       }) => {
         try {
-          const { apiKey } = resolveCredentials({ apiKey: paramKey })
+          const { apiKey } = resolveCredentials()
           if (!apiKey) {
             return { content: [{ type: "text", text: MISSING_MARKETING_API_KEY_ERROR }] }
           }
@@ -1095,21 +1071,19 @@ const mcpHandler = createMcpHandler(
       "get_subscriber",
       "Retrieve one Paubox Email Marketing subscriber by UUID, including custom field values and the subscription lists they belong to.",
       {
-        apiKey: z.string().optional().describe("Paubox API key (same key as the email tools)"),
         subscriberId: z.string().min(1, "Subscriber ID is required").describe("Subscriber UUID"),
         subscriptionListId: z.number().int().positive().optional().describe("Report subscribed/unsubscribed relative to this subscription list"),
         dynamicListId: z.string().optional().describe("Report subscribed/unsubscribed relative to this dynamic list (UUID)"),
         withStats: z.boolean().optional().describe("Include this subscriber's delivery statistics"),
       },
-      async ({ apiKey: paramKey, subscriberId, subscriptionListId, dynamicListId, withStats }: {
-        apiKey?: string;
+      async ({ subscriberId, subscriptionListId, dynamicListId, withStats }: {
         subscriberId: string;
         subscriptionListId?: number;
         dynamicListId?: string;
         withStats?: boolean;
       }) => {
         try {
-          const { apiKey } = resolveCredentials({ apiKey: paramKey })
+          const { apiKey } = resolveCredentials()
           if (!apiKey) {
             return { content: [{ type: "text", text: MISSING_MARKETING_API_KEY_ERROR }] }
           }
@@ -1125,7 +1099,6 @@ const mcpHandler = createMcpHandler(
       "create_subscriber",
       "Add a subscriber to Paubox Email Marketing. Requires an email or a phone number. The subscriber always joins the default \"All contacts\" list, plus subscriptionListId when given. An existing subscriber with the same email or phone is updated rather than duplicated. Custom field names that do not exist yet are created automatically.",
       {
-        apiKey: z.string().optional().describe("Paubox API key (same key as the email tools)"),
         email: z.string().optional().describe("Subscriber email address"),
         phoneNumber: z.string().optional().describe("Subscriber phone number (normalized to E.164)"),
         firstName: z.string().optional().describe("First name"),
@@ -1136,8 +1109,7 @@ const mcpHandler = createMcpHandler(
         })).optional().describe("Custom field name/value pairs"),
         subscriptionListId: z.number().int().positive().optional().describe("Additional subscription list to subscribe them to"),
       },
-      async ({ apiKey: paramKey, email, phoneNumber, firstName, lastName, customFields, subscriptionListId }: {
-        apiKey?: string;
+      async ({ email, phoneNumber, firstName, lastName, customFields, subscriptionListId }: {
         email?: string;
         phoneNumber?: string;
         firstName?: string;
@@ -1146,7 +1118,7 @@ const mcpHandler = createMcpHandler(
         subscriptionListId?: number;
       }) => {
         try {
-          const { apiKey } = resolveCredentials({ apiKey: paramKey })
+          const { apiKey } = resolveCredentials()
           if (!apiKey) {
             return { content: [{ type: "text", text: MISSING_MARKETING_API_KEY_ERROR }] }
           }
@@ -1165,7 +1137,6 @@ const mcpHandler = createMcpHandler(
       "update_subscriber",
       "Update an existing Paubox Email Marketing subscriber by UUID. Only the fields you provide are changed; omitted fields stay unchanged.",
       {
-        apiKey: z.string().optional().describe("Paubox API key (same key as the email tools)"),
         subscriberId: z.string().min(1, "Subscriber ID is required").describe("Subscriber UUID"),
         email: z.string().optional().describe("New email address"),
         phoneNumber: z.string().optional().describe("New phone number (normalized to E.164)"),
@@ -1177,8 +1148,7 @@ const mcpHandler = createMcpHandler(
         })).optional().describe("Custom field name/value pairs to set"),
         subscriptionListId: z.number().int().positive().optional().describe("Subscription list to also subscribe them to"),
       },
-      async ({ apiKey: paramKey, subscriberId, email, phoneNumber, firstName, lastName, customFields, subscriptionListId }: {
-        apiKey?: string;
+      async ({ subscriberId, email, phoneNumber, firstName, lastName, customFields, subscriptionListId }: {
         subscriberId: string;
         email?: string;
         phoneNumber?: string;
@@ -1188,7 +1158,7 @@ const mcpHandler = createMcpHandler(
         subscriptionListId?: number;
       }) => {
         try {
-          const { apiKey } = resolveCredentials({ apiKey: paramKey })
+          const { apiKey } = resolveCredentials()
           if (!apiKey) {
             return { content: [{ type: "text", text: MISSING_MARKETING_API_KEY_ERROR }] }
           }
@@ -1208,12 +1178,11 @@ const mcpHandler = createMcpHandler(
       "get_subscribed_count",
       "Get the number of currently subscribed (not unsubscribed, not deleted) contacts on a Paubox Email Marketing subscription list. Defaults to the \"All contacts\" list.",
       {
-        apiKey: z.string().optional().describe("Paubox API key (same key as the email tools)"),
         subscriptionListId: z.number().int().positive().optional().describe("Subscription list ID (defaults to the account's default list)"),
       },
-      async ({ apiKey: paramKey, subscriptionListId }: { apiKey?: string; subscriptionListId?: number }) => {
+      async ({ subscriptionListId }: { subscriptionListId?: number }) => {
         try {
-          const { apiKey } = resolveCredentials({ apiKey: paramKey })
+          const { apiKey } = resolveCredentials()
           if (!apiKey) {
             return { content: [{ type: "text", text: MISSING_MARKETING_API_KEY_ERROR }] }
           }
@@ -1229,15 +1198,13 @@ const mcpHandler = createMcpHandler(
       "list_marketing_lists",
       "List all Paubox Email Marketing audiences — both static subscription lists and filter-based dynamic lists — in one view, with subscriber counts. Use list_subscription_lists or list_dynamic_lists when you need one kind specifically.",
       {
-        apiKey: z.string().optional().describe("Paubox API key (same key as the email tools)"),
         search: z.string().optional().describe("Search text matched against list names"),
         orderBy: z.string().optional().describe("Sort field: name, created_at, updated_at, or subscriber_count (default name)"),
         order: z.enum(["asc", "desc"]).optional().describe("Sort direction (default asc)"),
         page: z.number().int().min(1).optional().describe("Page number (enables pagination)"),
         items: z.number().int().min(1).max(200).optional().describe("Items per page (enables pagination)"),
       },
-      async ({ apiKey: paramKey, search, orderBy, order, page, items }: {
-        apiKey?: string;
+      async ({ search, orderBy, order, page, items }: {
         search?: string;
         orderBy?: string;
         order?: "asc" | "desc";
@@ -1245,7 +1212,7 @@ const mcpHandler = createMcpHandler(
         items?: number;
       }) => {
         try {
-          const { apiKey } = resolveCredentials({ apiKey: paramKey })
+          const { apiKey } = resolveCredentials()
           if (!apiKey) {
             return { content: [{ type: "text", text: MISSING_MARKETING_API_KEY_ERROR }] }
           }
@@ -1261,21 +1228,19 @@ const mcpHandler = createMcpHandler(
       "list_subscription_lists",
       "List Paubox Email Marketing subscription lists (static audiences) with their integer IDs, subscriber counts, and which one is the default \"All contacts\" list. The IDs returned here are what subscriptionListId expects elsewhere.",
       {
-        apiKey: z.string().optional().describe("Paubox API key (same key as the email tools)"),
         orderBy: z.string().optional().describe("Sort field (default name)"),
         order: z.enum(["asc", "desc"]).optional().describe("Sort direction (default asc)"),
         page: z.number().int().min(1).optional().describe("Page number (enables pagination)"),
         items: z.number().int().min(1).max(200).optional().describe("Items per page (enables pagination)"),
       },
-      async ({ apiKey: paramKey, orderBy, order, page, items }: {
-        apiKey?: string;
+      async ({ orderBy, order, page, items }: {
         orderBy?: string;
         order?: "asc" | "desc";
         page?: number;
         items?: number;
       }) => {
         try {
-          const { apiKey } = resolveCredentials({ apiKey: paramKey })
+          const { apiKey } = resolveCredentials()
           if (!apiKey) {
             return { content: [{ type: "text", text: MISSING_MARKETING_API_KEY_ERROR }] }
           }
@@ -1291,12 +1256,11 @@ const mcpHandler = createMcpHandler(
       "create_subscription_list",
       "Create a new (empty) Paubox Email Marketing subscription list. Returns the list's integer ID for use with create_subscriber and list_subscribers.",
       {
-        apiKey: z.string().optional().describe("Paubox API key (same key as the email tools)"),
         name: z.string().min(1, "Name is required").describe("Name for the new subscription list"),
       },
-      async ({ apiKey: paramKey, name }: { apiKey?: string; name: string }) => {
+      async ({ name }: { name: string }) => {
         try {
-          const { apiKey } = resolveCredentials({ apiKey: paramKey })
+          const { apiKey } = resolveCredentials()
           if (!apiKey) {
             return { content: [{ type: "text", text: MISSING_MARKETING_API_KEY_ERROR }] }
           }
@@ -1312,21 +1276,19 @@ const mcpHandler = createMcpHandler(
       "list_dynamic_lists",
       "List Paubox Email Marketing dynamic lists — filter-based segments that recompute their membership — with their UUIDs, filter definitions, and subscriber counts.",
       {
-        apiKey: z.string().optional().describe("Paubox API key (same key as the email tools)"),
         orderBy: z.string().optional().describe("Sort field (default name)"),
         order: z.enum(["asc", "desc"]).optional().describe("Sort direction (default asc)"),
         page: z.number().int().min(1).optional().describe("Page number (enables pagination)"),
         items: z.number().int().min(1).max(200).optional().describe("Items per page (enables pagination)"),
       },
-      async ({ apiKey: paramKey, orderBy, order, page, items }: {
-        apiKey?: string;
+      async ({ orderBy, order, page, items }: {
         orderBy?: string;
         order?: "asc" | "desc";
         page?: number;
         items?: number;
       }) => {
         try {
-          const { apiKey } = resolveCredentials({ apiKey: paramKey })
+          const { apiKey } = resolveCredentials()
           if (!apiKey) {
             return { content: [{ type: "text", text: MISSING_MARKETING_API_KEY_ERROR }] }
           }
@@ -1342,11 +1304,10 @@ const mcpHandler = createMcpHandler(
       "list_subscriber_custom_fields",
       "List the custom subscriber field types defined for this Paubox Email Marketing account. Use this to discover which custom field names create_subscriber and update_subscriber can set.",
       {
-        apiKey: z.string().optional().describe("Paubox API key (same key as the email tools)"),
       },
-      async ({ apiKey: paramKey }: { apiKey?: string }) => {
+      async () => {
         try {
-          const { apiKey } = resolveCredentials({ apiKey: paramKey })
+          const { apiKey } = resolveCredentials()
           if (!apiKey) {
             return { content: [{ type: "text", text: MISSING_MARKETING_API_KEY_ERROR }] }
           }
@@ -1362,15 +1323,13 @@ const mcpHandler = createMcpHandler(
       "list_campaign_sends",
       "List Paubox Email Marketing campaign sends (each time a marketing email went out to a list), with per-send counts for delivered, viewed, clicked, bounced, and unsubscribed.",
       {
-        apiKey: z.string().optional().describe("Paubox API key (same key as the email tools)"),
         search: z.string().optional().describe("Search text matched against the send"),
         orderBy: z.string().optional().describe("Sort field (default created_at)"),
         order: z.enum(["asc", "desc"]).optional().describe("Sort direction (default desc)"),
         page: z.number().int().min(1).optional().describe("Page number (default 1)"),
         items: z.number().int().min(1).max(200).optional().describe("Items per page"),
       },
-      async ({ apiKey: paramKey, search, orderBy, order, page, items }: {
-        apiKey?: string;
+      async ({ search, orderBy, order, page, items }: {
         search?: string;
         orderBy?: string;
         order?: "asc" | "desc";
@@ -1378,7 +1337,7 @@ const mcpHandler = createMcpHandler(
         items?: number;
       }) => {
         try {
-          const { apiKey } = resolveCredentials({ apiKey: paramKey })
+          const { apiKey } = resolveCredentials()
           if (!apiKey) {
             return { content: [{ type: "text", text: MISSING_MARKETING_API_KEY_ERROR }] }
           }
@@ -1394,7 +1353,6 @@ const mcpHandler = createMcpHandler(
       "list_campaign_deliveries",
       "List individual Paubox Email Marketing deliveries — one row per recipient per campaign — showing what happened to each message. Scope with campaignMailingId or campaignMailingSendId.",
       {
-        apiKey: z.string().optional().describe("Paubox API key (same key as the email tools)"),
         campaignMailingId: z.number().int().positive().optional().describe("Restrict to one campaign mailing (integer ID)"),
         campaignMailingSendId: z.number().int().positive().optional().describe("Restrict to one send of a campaign mailing (integer ID from list_campaign_sends)"),
         search: z.string().optional().describe("Search text"),
@@ -1403,8 +1361,7 @@ const mcpHandler = createMcpHandler(
         page: z.number().int().min(1).optional().describe("Page number (default 1)"),
         items: z.number().int().min(1).max(200).optional().describe("Items per page"),
       },
-      async ({ apiKey: paramKey, campaignMailingId, campaignMailingSendId, search, orderBy, order, page, items }: {
-        apiKey?: string;
+      async ({ campaignMailingId, campaignMailingSendId, search, orderBy, order, page, items }: {
         campaignMailingId?: number;
         campaignMailingSendId?: number;
         search?: string;
@@ -1414,7 +1371,7 @@ const mcpHandler = createMcpHandler(
         items?: number;
       }) => {
         try {
-          const { apiKey } = resolveCredentials({ apiKey: paramKey })
+          const { apiKey } = resolveCredentials()
           if (!apiKey) {
             return { content: [{ type: "text", text: MISSING_MARKETING_API_KEY_ERROR }] }
           }
@@ -1432,7 +1389,6 @@ const mcpHandler = createMcpHandler(
       "get_campaign_analytics",
       "Run a Paubox Email Marketing analytics report. Reports: campaign_mailing_sends_table (per-send performance rows), campaign_mailing_send_totals (aggregate totals, optionally bucketed by date), campaign_mailing_deliveries_table (per-recipient detail for one campaign or send), subscribers_by_tracking_link (who clicked a link), tracking_links_by_unique_link (click counts per link).",
       {
-        apiKey: z.string().optional().describe("Paubox API key (same key as the email tools)"),
         report: z.enum(ANALYTICS_REPORTS).describe("Which analytics report to run"),
         campaignMailingId: z.number().int().positive().optional().describe("Scope to one campaign mailing (integer ID)"),
         campaignMailingSendId: z.number().int().positive().optional().describe("Scope to one campaign send (integer ID)"),
@@ -1448,8 +1404,7 @@ const mcpHandler = createMcpHandler(
         dateOffset: z.number().int().optional().describe("For campaign_mailing_send_totals with byDate: look back this many days instead of giving startDate/endDate"),
         withStats: z.boolean().optional().describe("Include summed delivery statistics columns"),
       },
-      async ({ apiKey: paramKey, report, ...params }: {
-        apiKey?: string;
+      async ({ report, ...params }: {
         report: AnalyticsReport;
         campaignMailingId?: number;
         campaignMailingSendId?: number;
@@ -1466,7 +1421,7 @@ const mcpHandler = createMcpHandler(
         withStats?: boolean;
       }) => {
         try {
-          const { apiKey } = resolveCredentials({ apiKey: paramKey })
+          const { apiKey } = resolveCredentials()
           if (!apiKey) {
             return { content: [{ type: "text", text: MISSING_MARKETING_API_KEY_ERROR }] }
           }
@@ -1482,12 +1437,11 @@ const mcpHandler = createMcpHandler(
       "get_marketing_bulk_job",
       "Check the progress of an asynchronous Paubox Email Marketing bulk job. Bulk subscriber imports and CSV exports return a job ID (jid/bid) instead of a result; pass it here to see total, pending, and failed counts.",
       {
-        apiKey: z.string().optional().describe("Paubox API key (same key as the email tools)"),
         bulkJobId: z.string().min(1, "Bulk job ID is required").describe("The bid/jid returned by a bulk operation"),
       },
-      async ({ apiKey: paramKey, bulkJobId }: { apiKey?: string; bulkJobId: string }) => {
+      async ({ bulkJobId }: { bulkJobId: string }) => {
         try {
-          const { apiKey } = resolveCredentials({ apiKey: paramKey })
+          const { apiKey } = resolveCredentials()
           if (!apiKey) {
             return { content: [{ type: "text", text: MISSING_MARKETING_API_KEY_ERROR }] }
           }
@@ -1506,11 +1460,10 @@ const mcpHandler = createMcpHandler(
       "list_receiving_domains",
       "List receiving (inbound email) domains configured for this Paubox account.",
       {
-        apiKey: z.string().optional(),
       },
-      async ({ apiKey: paramKey }: { apiKey?: string }) => {
+      async () => {
         try {
-          const { apiKey } = resolveCredentials({ apiKey: paramKey })
+          const { apiKey } = resolveCredentials()
           if (!apiKey) {
             return { content: [{ type: "text", text: MISSING_CREDENTIALS_ERROR }] }
           }
@@ -1525,12 +1478,11 @@ const mcpHandler = createMcpHandler(
       "create_receiving_domain",
       "Create a new receiving (inbound email) domain. Optionally provide a slug; one is generated if omitted.",
       {
-        apiKey: z.string().optional(),
         slug: z.string().optional().describe("Domain slug (generated if omitted)"),
       },
-      async ({ apiKey: paramKey, slug }: { apiKey?: string; slug?: string }) => {
+      async ({ slug }: { slug?: string }) => {
         try {
-          const { apiKey } = resolveCredentials({ apiKey: paramKey })
+          const { apiKey } = resolveCredentials()
           if (!apiKey) {
             return { content: [{ type: "text", text: MISSING_CREDENTIALS_ERROR }] }
           }
@@ -1545,12 +1497,11 @@ const mcpHandler = createMcpHandler(
       "get_receiving_domain",
       "Get details of a specific receiving (inbound email) domain by ID.",
       {
-        apiKey: z.string().optional(),
         id: z.string().min(1, "Domain ID is required"),
       },
-      async ({ apiKey: paramKey, id }: { apiKey?: string; id: string }) => {
+      async ({ id }: { id: string }) => {
         try {
-          const { apiKey } = resolveCredentials({ apiKey: paramKey })
+          const { apiKey } = resolveCredentials()
           if (!apiKey) {
             return { content: [{ type: "text", text: MISSING_CREDENTIALS_ERROR }] }
           }
@@ -1565,12 +1516,11 @@ const mcpHandler = createMcpHandler(
       "delete_receiving_domain",
       "Delete a receiving (inbound email) domain by ID.",
       {
-        apiKey: z.string().optional(),
         id: z.string().min(1, "Domain ID is required"),
       },
-      async ({ apiKey: paramKey, id }: { apiKey?: string; id: string }) => {
+      async ({ id }: { id: string }) => {
         try {
-          const { apiKey } = resolveCredentials({ apiKey: paramKey })
+          const { apiKey } = resolveCredentials()
           if (!apiKey) {
             return { content: [{ type: "text", text: MISSING_CREDENTIALS_ERROR }] }
           }
@@ -1586,12 +1536,11 @@ const mcpHandler = createMcpHandler(
       "list_receiving_mailboxes",
       "List mailboxes under a receiving (inbound email) domain.",
       {
-        apiKey: z.string().optional(),
         domainId: z.string().min(1, "Domain ID is required"),
       },
-      async ({ apiKey: paramKey, domainId }: { apiKey?: string; domainId: string }) => {
+      async ({ domainId }: { domainId: string }) => {
         try {
-          const { apiKey } = resolveCredentials({ apiKey: paramKey })
+          const { apiKey } = resolveCredentials()
           if (!apiKey) {
             return { content: [{ type: "text", text: MISSING_CREDENTIALS_ERROR }] }
           }
@@ -1606,21 +1555,19 @@ const mcpHandler = createMcpHandler(
       "create_receiving_mailbox",
       "Create a mailbox under a receiving (inbound email) domain.",
       {
-        apiKey: z.string().optional(),
         domainId: z.string().min(1, "Domain ID is required"),
         name: z.string().min(1, "Mailbox name is required"),
         password: z.string().min(1, "Password is required"),
         quota_bytes: z.number().int().positive().optional().describe("Mailbox quota in bytes"),
       },
-      async ({ apiKey: paramKey, domainId, name, password, quota_bytes }: {
-        apiKey?: string;
+      async ({ domainId, name, password, quota_bytes }: {
         domainId: string;
         name: string;
         password: string;
         quota_bytes?: number;
       }) => {
         try {
-          const { apiKey } = resolveCredentials({ apiKey: paramKey })
+          const { apiKey } = resolveCredentials()
           if (!apiKey) {
             return { content: [{ type: "text", text: MISSING_CREDENTIALS_ERROR }] }
           }
@@ -1635,17 +1582,15 @@ const mcpHandler = createMcpHandler(
       "get_receiving_mailbox",
       "Get details of a specific mailbox under a receiving (inbound email) domain.",
       {
-        apiKey: z.string().optional(),
         domainId: z.string().min(1, "Domain ID is required"),
         mailboxId: z.string().min(1, "Mailbox ID is required"),
       },
-      async ({ apiKey: paramKey, domainId, mailboxId }: {
-        apiKey?: string;
+      async ({ domainId, mailboxId }: {
         domainId: string;
         mailboxId: string;
       }) => {
         try {
-          const { apiKey } = resolveCredentials({ apiKey: paramKey })
+          const { apiKey } = resolveCredentials()
           if (!apiKey) {
             return { content: [{ type: "text", text: MISSING_CREDENTIALS_ERROR }] }
           }
@@ -1660,17 +1605,15 @@ const mcpHandler = createMcpHandler(
       "delete_receiving_mailbox",
       "Delete a mailbox under a receiving (inbound email) domain.",
       {
-        apiKey: z.string().optional(),
         domainId: z.string().min(1, "Domain ID is required"),
         mailboxId: z.string().min(1, "Mailbox ID is required"),
       },
-      async ({ apiKey: paramKey, domainId, mailboxId }: {
-        apiKey?: string;
+      async ({ domainId, mailboxId }: {
         domainId: string;
         mailboxId: string;
       }) => {
         try {
-          const { apiKey } = resolveCredentials({ apiKey: paramKey })
+          const { apiKey } = resolveCredentials()
           if (!apiKey) {
             return { content: [{ type: "text", text: MISSING_CREDENTIALS_ERROR }] }
           }
@@ -1686,19 +1629,17 @@ const mcpHandler = createMcpHandler(
       "list_received_emails",
       "List received (inbound) emails. Returns { object: \"list\", data, has_more }; each item is identified by email_id, a Paubox UUID. Paginate by passing an email_id from the previous page as after or before.",
       {
-        apiKey: z.string().optional(),
         limit: z.number().int().positive().max(100).optional().describe("Maximum number of results to return (default 25, max 100)"),
         after: z.string().optional().describe("email_id from a previous page; returns emails after it"),
         before: z.string().optional().describe("email_id from a previous page; returns emails before it"),
       },
-      async ({ apiKey: paramKey, limit, after, before }: {
-        apiKey?: string;
+      async ({ limit, after, before }: {
         limit?: number;
         after?: string;
         before?: string;
       }) => {
         try {
-          const { apiKey } = resolveCredentials({ apiKey: paramKey })
+          const { apiKey } = resolveCredentials()
           if (!apiKey) {
             return { content: [{ type: "text", text: MISSING_CREDENTIALS_ERROR }] }
           }
@@ -1713,12 +1654,11 @@ const mcpHandler = createMcpHandler(
       "get_received_email",
       "Get a received (inbound) email by its email_id (a Paubox UUID from list_received_emails). Returns headers, bodies, authentication results, and attachments; each attachment's id is the attachmentId for get_received_email_attachment.",
       {
-        apiKey: z.string().optional(),
         emailId: z.string().min(1, "Email ID is required").describe("email_id (UUID) of the received email"),
       },
-      async ({ apiKey: paramKey, emailId }: { apiKey?: string; emailId: string }) => {
+      async ({ emailId }: { emailId: string }) => {
         try {
-          const { apiKey } = resolveCredentials({ apiKey: paramKey })
+          const { apiKey } = resolveCredentials()
           if (!apiKey) {
             return { content: [{ type: "text", text: MISSING_CREDENTIALS_ERROR }] }
           }
@@ -1735,13 +1675,11 @@ const mcpHandler = createMcpHandler(
       "get_received_email_attachment",
       "Download an attachment from a received (inbound) email. Returns JSON with filename, content_type, size, and the file content base64-encoded in content_base64. Attachments over 1 MB are refused; fetch those from the attachment's download_url instead.",
       {
-        apiKey: z.string().optional(),
         emailId: z.string().min(1, "Email ID is required").describe("email_id (UUID) of the received email"),
         attachmentId: z.string().min(1).optional().describe("Attachment UUID: the id of an entry in get_received_email's attachments"),
         blobId: z.string().min(1).optional().describe("Deprecated alias for attachmentId"),
       },
-      async ({ apiKey: paramKey, emailId, attachmentId, blobId }: {
-        apiKey?: string;
+      async ({ emailId, attachmentId, blobId }: {
         emailId: string;
         attachmentId?: string;
         blobId?: string;
@@ -1751,7 +1689,7 @@ const mcpHandler = createMcpHandler(
           if (!id) {
             return { content: [{ type: "text", text: "Failed to get received email attachment: attachmentId is required" }] }
           }
-          const { apiKey } = resolveCredentials({ apiKey: paramKey })
+          const { apiKey } = resolveCredentials()
           if (!apiKey) {
             return { content: [{ type: "text", text: MISSING_CREDENTIALS_ERROR }] }
           }
@@ -1787,13 +1725,12 @@ const mcpHandler = createMcpHandler(
       "list_webhook_endpoints",
       "List the webhook endpoints this API key can act on. Endpoints carrying an event the key is not scoped for are filtered out by the service. Returns 'data' plus 'page_info', where page_info.count is the total matching, not the length of this page.",
       {
-        apiKey: z.string().optional(),
         page: z.number().int().positive().optional().describe("1-based page number"),
         items: z.number().int().positive().optional().describe("Page size"),
       },
-      async ({ apiKey: paramKey, page, items }: { apiKey?: string; page?: number; items?: number }) => {
+      async ({ page, items }: { page?: number; items?: number }) => {
         try {
-          const { apiKey } = resolveCredentials({ apiKey: paramKey })
+          const { apiKey } = resolveCredentials()
           if (!apiKey) {
             return { content: [{ type: "text", text: MISSING_CREDENTIALS_ERROR }] }
           }
@@ -1808,21 +1745,18 @@ const mcpHandler = createMcpHandler(
       "create_webhook_endpoint",
       "Subscribe a URL to Paubox events. Which events a key may subscribe to follows from its scopes: an event the key is not scoped for is refused with 403, an unrecognised one with 422. The response carries signing_secret, which Paubox returns ONLY here \u2014 store it when you receive it, because it cannot be read back and a lost secret means replacing the endpoint.",
       {
-        apiKey: z.string().optional(),
         target_url: z.string().url("Must be a valid URL"),
         events: z.array(z.enum(WEBHOOK_EVENTS)).min(1, "At least one event is required"),
       },
       async ({
-        apiKey: paramKey,
         target_url,
         events,
       }: {
-        apiKey?: string
         target_url: string
         events: string[]
       }) => {
         try {
-          const { apiKey } = resolveCredentials({ apiKey: paramKey })
+          const { apiKey } = resolveCredentials()
           if (!apiKey) {
             return { content: [{ type: "text", text: MISSING_CREDENTIALS_ERROR }] }
           }
@@ -1845,12 +1779,11 @@ const mcpHandler = createMcpHandler(
       "get_webhook_endpoint",
       "Get a webhook endpoint by its UUID. The response does not include the signing secret.",
       {
-        apiKey: z.string().optional(),
         endpoint_id: z.string().describe("Endpoint UUID"),
       },
-      async ({ apiKey: paramKey, endpoint_id }: { apiKey?: string; endpoint_id: string }) => {
+      async ({ endpoint_id }: { endpoint_id: string }) => {
         try {
-          const { apiKey } = resolveCredentials({ apiKey: paramKey })
+          const { apiKey } = resolveCredentials()
           if (!apiKey) {
             return { content: [{ type: "text", text: MISSING_CREDENTIALS_ERROR }] }
           }
@@ -1865,27 +1798,24 @@ const mcpHandler = createMcpHandler(
       "update_webhook_endpoint",
       "Update a webhook endpoint. Only the provided fields are changed. Use status 'disabled' to pause deliveries without losing the subscription, and 'active' to resume. Supplying events replaces the list rather than adding to it.",
       {
-        apiKey: z.string().optional(),
         endpoint_id: z.string().describe("Endpoint UUID"),
         target_url: z.string().url().optional().describe("New target URL"),
         events: z.array(z.enum(WEBHOOK_EVENTS)).optional().describe("Replacement set of events"),
         status: z.enum(["active", "disabled"]).optional().describe("Whether Paubox delivers to this endpoint"),
       },
       async ({
-        apiKey: paramKey,
         endpoint_id,
         target_url,
         events,
         status,
       }: {
-        apiKey?: string
         endpoint_id: string
         target_url?: string
         events?: string[]
         status?: string
       }) => {
         try {
-          const { apiKey } = resolveCredentials({ apiKey: paramKey })
+          const { apiKey } = resolveCredentials()
           if (!apiKey) {
             return { content: [{ type: "text", text: MISSING_CREDENTIALS_ERROR }] }
           }
@@ -1907,12 +1837,11 @@ const mcpHandler = createMcpHandler(
       "delete_webhook_endpoint",
       "Delete a webhook endpoint by its UUID. This stops every event on that endpoint and discards its signing secret.",
       {
-        apiKey: z.string().optional(),
         endpoint_id: z.string().describe("Endpoint UUID"),
       },
-      async ({ apiKey: paramKey, endpoint_id }: { apiKey?: string; endpoint_id: string }) => {
+      async ({ endpoint_id }: { endpoint_id: string }) => {
         try {
-          const { apiKey } = resolveCredentials({ apiKey: paramKey })
+          const { apiKey } = resolveCredentials()
           if (!apiKey) {
             return { content: [{ type: "text", text: MISSING_CREDENTIALS_ERROR }] }
           }

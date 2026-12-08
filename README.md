@@ -112,10 +112,9 @@ Available Paubox components include:
 
 ### Connecting to AI Assistants
 
-There are three ways to provide your Paubox API key, in resolution priority order:
+The API key is set on the connection, never passed in a tool call, so it doesn't travel through the AI model's context. There are two ways to provide it on the hosted server, in resolution priority order:
 
-- **Per-call tool parameters** (highest priority): Pass `apiKey` directly in each tool call. Useful for one-off use or scripted clients.
-- **Custom connector headers**: Set `x-paubox-api-key` as a custom request header on the connector. Some MCP clients expose this in Advanced Settings when adding a custom connector.
+- **Custom connector headers** (highest priority): Set `x-paubox-api-key` as a custom request header on the connector. Some MCP clients expose this in Advanced Settings when adding a custom connector.
 - **OAuth (recommended for Claude.ai and Claude Desktop)**: Add the connector URL and a "Configure Paubox" form appears automatically. Enter your API key once — the client stores a short-lived encrypted Bearer token and sends it on every future request. The key is validated against the Paubox API at the moment you submit the form, so typos or expired keys are caught immediately.
 
 #### Claude.ai — Claude Connectors (recommended)
@@ -172,18 +171,21 @@ Add to `.cursor/mcp.json`:
 
 ## Available Tools
 
-> **Note:** When connecting via the `@paubox/mcp` npm package (Claude Code / stdio), the API key comes from the `PAUBOX_API_KEY` environment variable set at install time — `apiKey` is not required in any tool call. When connecting via the hosted HTTP server (`https://mcp.paubox.com/mcp`), the API key is resolved from the OAuth token, the `x-paubox-api-key` header, or tool parameters.
+> **Note:** When connecting via the `@paubox/mcp` npm package (Claude Code / stdio), the API key comes from the `PAUBOX_API_KEY` environment variable set at install time — `apiKey` is not required in any tool call. When connecting via the hosted HTTP server (`https://mcp.paubox.com/mcp`), the API key is resolved from the `x-paubox-api-key` header or the OAuth token. No tool takes an `apiKey` parameter.
+
+### Tool annotations and permissions
+
+Every tool carries MCP annotations: a `title`, plus `readOnlyHint` or `destructiveHint`, `idempotentHint` and `openWorldHint`. Clients use them for permissions. In Claude, the 30 read-only tools (every `list_`, `get_`, `check_`, `export_` and `validate_` tool) can run without asking, and the 11 destructive tools always ask first. The destructive tools are every send, schedule, reschedule or cancel, every delete, and every update or archive of a live resource. The 9 additive writes (creating, copying, unarchiving or submitting) don't overwrite anything. The full table, with the reasoning, is in [`src/tool-annotations.ts`](src/tool-annotations.ts).
 
 ### validate_credentials
 
 Confirms that a Paubox API key is present and correctly formatted.
 
-**Parameters (HTTP / hosted server only):**
-- `apiKey`: Your Paubox API key (string, optional if provided via connector headers or OAuth)
+**Parameters:** none. It checks the API key set on the connection.
 
 **Example Usage:**
 \`\`\`
-Validate my Paubox credentials with API key "pk_live_..."
+Validate my Paubox credentials
 \`\`\`
 
 ### send_secure_email
@@ -191,7 +193,6 @@ Validate my Paubox credentials with API key "pk_live_..."
 Sends a secure email using your Paubox API key.
 
 **Parameters:**
-- `apiKey`: Your Paubox API key (string, optional — HTTP/hosted server only)
 - `from`: Sender email address (string, required)
 - `to`: Recipient email addresses (array, required)
 - `subject`: Email subject (string, required)
@@ -206,14 +207,9 @@ Sends a secure email using your Paubox API key.
 
 `schedule_email` accepts the same parameters (including `attachments`) plus an ISO 8601 `scheduledAt`. It does not take `idempotencyKey` or `externalId` yet.
 
-**Example Usage (credentials via connector):**
+**Example Usage:**
 \`\`\`
 Send a secure email from "doctor@clinic.com" to "patient@example.com" with subject "Test Results" and message "Your results are ready."
-\`\`\`
-
-**Example Usage (credentials as parameters):**
-\`\`\`
-Send a secure email using my API key "pk_live_..." from "doctor@clinic.com" to "patient@example.com" with subject "Test Results" and message "Your results are ready."
 \`\`\`
 
 ### check_email_status
@@ -221,7 +217,6 @@ Send a secure email using my API key "pk_live_..." from "doctor@clinic.com" to "
 Checks the delivery status of a sent email.
 
 **Parameters:**
-- `apiKey`: Your Paubox API key (string, optional — HTTP/hosted server only)
 - `sourceTrackingId`: Tracking ID from sent email (string, required)
 
 **Example Usage:**
@@ -259,7 +254,7 @@ Submit form "550e8400-e29b-41d4-a716-446655440000" with first_name "Jane", last_
 
 ### Paubox Forms management
 
-The following tools manage forms and their submissions. Unlike `get_form` and `submit_form` (which remain credential-free), they require a **scoped Paubox API key** carrying the `forms` scope, sent as a Bearer token. This reuses the existing `apiKey` credential — via OAuth, `x-paubox-api-key` header, tool parameter, or the `PAUBOX_API_KEY` env var on stdio. Scoped API keys are managed in the Paubox admin dashboard.
+The following tools manage forms and their submissions. Unlike `get_form` and `submit_form` (which remain credential-free), they require a **scoped Paubox API key** carrying the `forms` scope, sent as a Bearer token. This reuses the existing `apiKey` credential — via OAuth, the `x-paubox-api-key` header, or the `PAUBOX_API_KEY` env var on stdio. Scoped API keys are managed in the Paubox admin dashboard.
 
 - `list_forms`: List a customer's forms with search, sorting, archived/active filters, and pagination (`customerId` defaults to the API key's customer)
 - `create_form`: Create a new form from a title, field schema (`formJson`), and `customerId`, with optional description, HTML/CSS, notification recipients, and signable settings
@@ -325,6 +320,11 @@ Which campaign send last month had the worst click rate, and who clicked the pri
 matches it exactly, so adding or removing a tool fails CI until the manifest is
 updated in the same change.
 
+A new tool also needs an entry in `TOOL_ANNOTATIONS` (`src/tool-annotations.ts`).
+Registration throws for a tool with no entry, so the server won't start and
+`__tests__/tool-annotations.test.ts` fails until the tool is deliberately
+classified as read-only, additive or destructive.
+
 When you update `tools.json`, update these too:
 
 - `README.md` — the Available Tools section above
@@ -354,7 +354,7 @@ cp .env.example .env.local
 | Variable | Required | Description |
 |----------|----------|-------------|
 | `JWT_SECRET` | Yes | Signing secret for OAuth tokens. Generate with: `openssl rand -base64 32` |
-| `PAUBOX_API_KEY` | No | Local-dev fallback. Honored only when `NODE_ENV !== 'production'` and no OAuth token / `x-paubox-*` headers / tool parameters are present. Deliberately ignored in production to prevent cross-user credential bleed. |
+| `PAUBOX_API_KEY` | No | Local-dev fallback. Honored only when `NODE_ENV !== 'production'` and no OAuth token or `x-paubox-*` headers are present. Deliberately ignored in production to prevent cross-user credential bleed. |
 
 ### Testing
 
