@@ -162,6 +162,7 @@ describe('/oauth/authorize — Sign in with Paubox', () => {
     [CLAUDE_REDIRECT, 'claude'],
     [CHATGPT_REDIRECT, 'chatgpt'],
     [CURSOR_REDIRECT, 'cursor'],
+    ['claude://claude.ai/mcp-auth-callback/sdk', 'claude'],
     ['http://localhost:33418/callback', 'local'],
     ['http://127.0.0.1:5000/cb', 'local'],
   ])('names the client from the callback %s as %s', async (redirectUri: string, client: string) => {
