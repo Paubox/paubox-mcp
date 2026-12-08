@@ -16,6 +16,8 @@ import {
 // The client named on the approval page comes from here, never from /register.
 const ALLOWED_REDIRECT_URIS = new Map<string, SignInClient>([
   ['https://claude.ai/api/mcp/auth_callback', 'claude'],
+  // Claude Code in the Claude desktop app.
+  ['claude://claude.ai/mcp-auth-callback/sdk', 'claude'],
   // ChatGPT uses this fixed callback only for servers that advertise RFC 9207 `iss`.
   ['https://chatgpt.com/connector_platform_oauth_redirect', 'chatgpt'],
   ['https://www.cursor.com/agents/mcp/oauth/callback', 'cursor'],

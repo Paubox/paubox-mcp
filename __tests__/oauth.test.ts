@@ -322,6 +322,7 @@ describe('POST /oauth/authorize', () => {
 
 const CHATGPT_REDIRECT = 'https://chatgpt.com/connector_platform_oauth_redirect'
 const CURSOR_REDIRECT = 'https://www.cursor.com/agents/mcp/oauth/callback'
+const CLAUDE_DESKTOP_REDIRECT = 'claude://claude.ai/mcp-auth-callback/sdk'
 const LOAD_BALANCER_HEADERS = { Host: 'mcp.paubox.com', 'X-Forwarded-Proto': 'https' }
 
 async function metadataIssuer(headers: Record<string, string> = {}): Promise<string> {
@@ -414,10 +415,11 @@ describe('/oauth/authorize — RFC 9207 iss parameter', () => {
   })
 })
 
-describe('/oauth/authorize — ChatGPT and Cursor callbacks', () => {
+describe('/oauth/authorize — ChatGPT, Cursor and Claude desktop callbacks', () => {
   it.each([
     ['ChatGPT', CHATGPT_REDIRECT],
     ['Cursor', CURSOR_REDIRECT],
+    ['Claude Code in the desktop app', CLAUDE_DESKTOP_REDIRECT],
   ])('renders the form for %s\'s fixed callback', async (_client: string, redirectUri: string) => {
     const res = await request(testServer.baseUrl)
       .get('/oauth/authorize')
@@ -435,12 +437,14 @@ describe('/oauth/authorize — ChatGPT and Cursor callbacks', () => {
   it.each([
     ['ChatGPT', CHATGPT_REDIRECT],
     ['Cursor', CURSOR_REDIRECT],
+    ['Claude Code in the desktop app', CLAUDE_DESKTOP_REDIRECT],
   ])('redirects the code and iss to %s, and the code redeems for a token there', async (_client: string, redirectUri: string) => {
     const res = await approve(redirectUri)
 
     expect(res.status).toBe(302)
     const callback = new URL(res.headers['location'] as string)
-    expect(`${callback.origin}${callback.pathname}`).toBe(redirectUri)
+    // origin is "null" for a custom scheme such as claude://
+    expect(`${callback.protocol}//${callback.host}${callback.pathname}`).toBe(redirectUri)
     expect(callback.searchParams.get('iss')).toBe(await metadataIssuer())
 
     const token = await request(testServer.baseUrl)
@@ -463,6 +467,8 @@ describe('/oauth/authorize — ChatGPT and Cursor callbacks', () => {
     ['a look-alike host', 'https://chatgpt.com.evil.example.com/connector_platform_oauth_redirect'],
     ['Cursor\'s path on a look-alike host', 'https://www.cursor.com.evil.example.com/agents/mcp/oauth/callback'],
     ['Cursor\'s callback with an extra path segment', `${CURSOR_REDIRECT}/extra`],
+    ['the claude:// scheme on another host', 'claude://evil.example.com/mcp-auth-callback/sdk'],
+    ['the Claude desktop callback with an extra path segment', `${CLAUDE_DESKTOP_REDIRECT}/extra`],
   ])('rejects a client callback with %s', async (_label: string, redirectUri: string) => {
     const res = await approve(redirectUri)
 
