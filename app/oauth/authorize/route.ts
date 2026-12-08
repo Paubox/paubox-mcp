@@ -7,6 +7,8 @@ import { checkPauboxCredentials } from '../../../lib/paubox-credentials'
 // anyone point a real Paubox consent flow at their own callback.
 const ALLOWED_REDIRECT_URIS = new Set([
   'https://claude.ai/api/mcp/auth_callback',
+  // Claude Code in the Claude desktop app.
+  'claude://claude.ai/mcp-auth-callback/sdk',
   // ChatGPT uses this fixed callback only for servers that advertise RFC 9207 `iss`.
   'https://chatgpt.com/connector_platform_oauth_redirect',
   'https://www.cursor.com/agents/mcp/oauth/callback',
