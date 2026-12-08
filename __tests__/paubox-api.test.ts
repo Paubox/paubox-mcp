@@ -36,3 +36,27 @@ describe('PAUBOX_API_BASE_URL', () => {
     expect(urls[0].startsWith(`${PAUBOXLAB}/v1/email/message_receipt?`)).toBe(true)
   })
 })
+
+describe('parseApiBase', () => {
+  it.each([
+    [undefined, 'https://api.paubox.com'],
+    ['', 'https://api.paubox.com'],
+    ['https://api.staging.paubox.net', 'https://api.staging.paubox.net'],
+    ['https://api.stg.pauboxlab.com/emailapi//', PAUBOXLAB],
+    ['http://localhost:8080', 'http://localhost:8080'],
+    ['http://127.0.0.1:8080/', 'http://127.0.0.1:8080'],
+  ])('accepts %p as %s', async (raw: string | undefined, base: string) => {
+    const { parseApiBase } = await import('../lib/paubox-api')
+    expect(parseApiBase(raw)).toBe(base)
+  })
+
+  it.each([
+    ['no scheme', 'api.stg.pauboxlab.com/emailapi'],
+    ['plain http to a remote host, which would send keys in the clear', 'http://api.paubox.com'],
+    ['a query string', 'https://api.paubox.com?x=1'],
+    ['a fragment', 'https://api.paubox.com#x'],
+  ])('refuses %s', async (_label: string, raw: string) => {
+    const { parseApiBase } = await import('../lib/paubox-api')
+    expect(() => parseApiBase(raw)).toThrow(/PAUBOX_API_BASE_URL/)
+  })
+})

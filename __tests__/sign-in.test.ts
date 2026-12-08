@@ -20,6 +20,7 @@ import { closeTestServer, createTestServer, type TestServer } from './test-helpe
 const CLAUDE_REDIRECT = 'https://claude.ai/api/mcp/auth_callback'
 const CHATGPT_REDIRECT = 'https://chatgpt.com/connector_platform_oauth_redirect'
 const CURSOR_REDIRECT = 'https://www.cursor.com/agents/mcp/oauth/callback'
+const CLAUDE_DESKTOP_REDIRECT = 'claude://claude.ai/mcp-auth-callback/sdk'
 const CLIENT_VERIFIER = 'client-code-verifier-for-sign-in-tests-0123456789'
 const challengeOf = (verifier: string) => createHash('sha256').update(verifier).digest('base64url')
 const CLIENT_CHALLENGE = challengeOf(CLIENT_VERIFIER)
@@ -162,7 +163,7 @@ describe('/oauth/authorize — Sign in with Paubox', () => {
     [CLAUDE_REDIRECT, 'claude'],
     [CHATGPT_REDIRECT, 'chatgpt'],
     [CURSOR_REDIRECT, 'cursor'],
-    ['claude://claude.ai/mcp-auth-callback/sdk', 'claude'],
+    [CLAUDE_DESKTOP_REDIRECT, 'claude'],
     ['http://localhost:33418/callback', 'local'],
     ['http://127.0.0.1:5000/cb', 'local'],
   ])('names the client from the callback %s as %s', async (redirectUri: string, client: string) => {
@@ -235,6 +236,43 @@ describe('/oauth/callback', () => {
       })
     expect(token.status).toBe(200)
     expect((await verifyAccessToken(token.body.access_token)).apiKey).toBe('pk_signed_in_grant-1')
+  })
+
+  it('delivers to Claude Code\'s desktop callback (claude://), and the code exchanges for a token there', async () => {
+    const flow = await beginSignIn(CLAUDE_DESKTOP_REDIRECT)
+    grants.set('grant-desktop', flow.challenge)
+
+    const res = await callback({ code: 'grant-desktop', state: flow.state }, flow.cookie)
+
+    expect(res.status).toBe(302)
+    const target = new URL(res.headers['location'] as string)
+    // origin is "null" for a custom scheme such as claude://
+    expect(`${target.protocol}//${target.host}${target.pathname}`).toBe(CLAUDE_DESKTOP_REDIRECT)
+    expect(target.searchParams.get('state')).toBe('client-state')
+    expect(target.searchParams.get('iss')).toBe(await metadataIssuer())
+
+    const token = await request(testServer.baseUrl)
+      .post('/oauth/token')
+      .type('form')
+      .send({
+        grant_type: 'authorization_code',
+        code: target.searchParams.get('code'),
+        code_verifier: CLIENT_VERIFIER,
+        redirect_uri: CLAUDE_DESKTOP_REDIRECT,
+      })
+    expect(token.status).toBe(200)
+    expect((await verifyAccessToken(token.body.access_token)).apiKey).toBe('pk_signed_in_grant-desktop')
+  })
+
+  it('returns access_denied to Claude Code\'s desktop callback when the user cancels', async () => {
+    const flow = await beginSignIn(CLAUDE_DESKTOP_REDIRECT)
+
+    const res = await callback({ error: 'access_denied', state: flow.state }, flow.cookie)
+
+    const target = new URL(res.headers['location'] as string)
+    expect(`${target.protocol}//${target.host}${target.pathname}`).toBe(CLAUDE_DESKTOP_REDIRECT)
+    expect(target.searchParams.get('error')).toBe('access_denied')
+    expect(redeems).toHaveLength(0)
   })
 
   it('returns access_denied to the client when the user cancels on the approval page', async () => {
