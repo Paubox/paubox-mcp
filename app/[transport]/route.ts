@@ -24,6 +24,8 @@ import {
   createMarketingClient,
 } from '../../lib/paubox-marketing'
 import { createReceivingClient } from '../../lib/paubox-receiving'
+import { createDomainsClient } from '../../lib/paubox-domains'
+import { DOMAIN_TOOL_DESCRIPTIONS } from '../../lib/domain-tools'
 import { createWebhookClient, WEBHOOK_EVENTS } from '../../lib/paubox-webhooks'
 
 type RequestCredentials = {
@@ -1439,6 +1441,103 @@ const mcpHandler = createMcpHandler(
           return jsonText(await client.getBulkJob(bulkJobId))
         } catch (error) {
           return { content: [{ type: "text", text: marketingFailureText("get marketing bulk job", error) }] }
+        }
+      }
+    )
+
+    const domainsFailureText = (action: string, error: unknown) =>
+      `Failed to ${action}: ${error instanceof Error ? error.message : 'Unknown error occurred'}`
+
+    server.tool(
+      "list_sending_domains",
+      DOMAIN_TOOL_DESCRIPTIONS.list_sending_domains,
+      {},
+      async () => {
+        try {
+          const { apiKey } = resolveCredentials()
+          if (!apiKey) {
+            return { content: [{ type: "text", text: MISSING_CREDENTIALS_ERROR }] }
+          }
+          return jsonText(await createDomainsClient({ apiKey }).listDomains())
+        } catch (error) {
+          return { content: [{ type: "text", text: domainsFailureText("list sending domains", error) }] }
+        }
+      }
+    )
+
+    server.tool(
+      "add_sending_domain",
+      DOMAIN_TOOL_DESCRIPTIONS.add_sending_domain,
+      {
+        name: z.string().trim().min(1, "Domain name is required").describe("The domain or subdomain to send from, e.g. mail.example.com"),
+      },
+      async ({ name }: { name: string }) => {
+        try {
+          const { apiKey } = resolveCredentials()
+          if (!apiKey) {
+            return { content: [{ type: "text", text: MISSING_CREDENTIALS_ERROR }] }
+          }
+          return jsonText(await createDomainsClient({ apiKey }).addDomain(name))
+        } catch (error) {
+          return { content: [{ type: "text", text: domainsFailureText("add sending domain", error) }] }
+        }
+      }
+    )
+
+    server.tool(
+      "get_sending_domain",
+      DOMAIN_TOOL_DESCRIPTIONS.get_sending_domain,
+      {
+        id: z.string().min(1, "Domain ID is required").describe("Domain ID from list_sending_domains or add_sending_domain"),
+      },
+      async ({ id }: { id: string }) => {
+        try {
+          const { apiKey } = resolveCredentials()
+          if (!apiKey) {
+            return { content: [{ type: "text", text: MISSING_CREDENTIALS_ERROR }] }
+          }
+          return jsonText(await createDomainsClient({ apiKey }).getDomain(id))
+        } catch (error) {
+          return { content: [{ type: "text", text: domainsFailureText("get sending domain", error) }] }
+        }
+      }
+    )
+
+    server.tool(
+      "verify_sending_domain",
+      DOMAIN_TOOL_DESCRIPTIONS.verify_sending_domain,
+      {
+        id: z.string().min(1, "Domain ID is required").describe("Domain ID from list_sending_domains or add_sending_domain"),
+      },
+      async ({ id }: { id: string }) => {
+        try {
+          const { apiKey } = resolveCredentials()
+          if (!apiKey) {
+            return { content: [{ type: "text", text: MISSING_CREDENTIALS_ERROR }] }
+          }
+          return jsonText(await createDomainsClient({ apiKey }).verifyDomain(id))
+        } catch (error) {
+          return { content: [{ type: "text", text: domainsFailureText("verify sending domain", error) }] }
+        }
+      }
+    )
+
+    server.tool(
+      "delete_sending_domain",
+      DOMAIN_TOOL_DESCRIPTIONS.delete_sending_domain,
+      {
+        id: z.string().min(1, "Domain ID is required").describe("Domain ID from list_sending_domains"),
+      },
+      async ({ id }: { id: string }) => {
+        try {
+          const { apiKey } = resolveCredentials()
+          if (!apiKey) {
+            return { content: [{ type: "text", text: MISSING_CREDENTIALS_ERROR }] }
+          }
+          await createDomainsClient({ apiKey }).deleteDomain(id)
+          return { content: [{ type: "text", text: "Sending domain deleted. Paubox no longer signs or sends mail from it." }] }
+        } catch (error) {
+          return { content: [{ type: "text", text: domainsFailureText("delete sending domain", error) }] }
         }
       }
     )

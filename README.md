@@ -150,7 +150,7 @@ Add to `.cursor/mcp.json`:
 
 ### Tool annotations and permissions
 
-Every tool carries MCP annotations: a `title`, plus `readOnlyHint` or `destructiveHint`, `idempotentHint` and `openWorldHint`. Clients use them for permissions. In Claude, the 30 read-only tools (every `list_`, `get_`, `check_`, `export_` and `validate_` tool) can run without asking, and the 11 destructive tools always ask first. The destructive tools are every send, schedule, reschedule or cancel, every delete, and every update or archive of a live resource. The 9 additive writes (creating, copying, unarchiving or submitting) don't overwrite anything. The full table, with the reasoning, is in [`src/tool-annotations.ts`](src/tool-annotations.ts).
+Every tool carries MCP annotations: a `title`, plus `readOnlyHint` or `destructiveHint`, `idempotentHint` and `openWorldHint`. Clients use them for permissions. In Claude, the 32 read-only tools (every `list_`, `get_`, `check_`, `export_` and `validate_` tool) can run without asking, and the 12 destructive tools always ask first. The destructive tools are every send, schedule, reschedule or cancel, every delete, and every update or archive of a live resource. The 11 additive writes (creating, adding, copying, unarchiving, submitting, or asking Paubox to verify a domain) don't overwrite anything. The full table, with the reasoning, is in [`src/tool-annotations.ts`](src/tool-annotations.ts).
 
 ### validate_credentials
 
@@ -223,6 +223,21 @@ Submits a response to a Paubox Form. No API credentials required.
 **Example Usage:**
 \`\`\`
 Submit form "550e8400-e29b-41d4-a716-446655440000" with first_name "Jane", last_name "Smith", and email "jane@example.com"
+\`\`\`
+
+### Sending domains
+
+These tools manage the domains the account sends email from, the same domains as Settings → Domains in the Paubox dashboard. They use the same `apiKey` as the email tools. **Adding and removing a domain need a full-access API key**; the others work with any Email API key, and a key limited to one domain only sees that domain.
+
+- `list_sending_domains`: The account's sending domains with their status: `not_started`, `pending`, `verified` or `failed`
+- `add_sending_domain`: Add a domain (`name`) and return the DNS records to publish: DKIM (Paubox generates the key; it also proves ownership), SPF, and a recommended DMARC record. Adding a domain that's already on the account returns it again with `created: false`
+- `get_sending_domain`: One domain by `id`, with each record's status. A failing record has a `failure_reason` (`record_not_found`, `value_mismatch`, `spf_missing_include`, `multiple_spf_records`) and the values Paubox found in DNS (`observed`)
+- `verify_sending_domain`: Ask Paubox to check the records. Returns at once with the domain `pending`; the check runs within about a minute, so follow up with `get_sending_domain`
+- `delete_sending_domain`: Remove a domain by `id`. Paubox stops signing its mail at once. Always asks first
+
+**Example Usage:**
+\`\`\`
+Add mail.clinic.com as a sending domain and tell me which DNS records to publish
 \`\`\`
 
 ### Paubox Forms management
