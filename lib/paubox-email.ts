@@ -1,9 +1,10 @@
 import axios, { AxiosRequestConfig } from 'axios'
 import type { EmailAttachment } from './email-body'
+import { PAUBOX_API_BASE_URL } from './paubox-api'
 
 // All Email API requests are served under /v1/email; the bare /v1 prefix is
 // not routed and dies at the gateway with an HTML 404.
-export const EMAIL_API_BASE_URL = 'https://api.paubox.com/v1/email'
+export const EMAIL_API_BASE_URL = `${PAUBOX_API_BASE_URL}/v1/email`
 
 // Minimal shape we need from the HTTP client — `axios.request` satisfies it.
 // Exposed so unit tests can inject a fake without depending on jest's
@@ -94,8 +95,6 @@ async function request(
 ): Promise<unknown> {
   const res = await http({
     ...config,
-    // Keep baseURL separate from url so the interceptors in
-    // lib/paubox-proxy.ts (which rewrite config.baseURL) still apply.
     baseURL: EMAIL_API_BASE_URL,
     headers: {
       Authorization: `Bearer ${apiKey}`,

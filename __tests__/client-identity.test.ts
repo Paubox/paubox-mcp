@@ -73,12 +73,15 @@ describe('isPauboxUrl', () => {
     'https://api.paubox.com/v1/email/messages',
     'https://app.staging.paubox.net/v1/forms',
     'https://paubox.com/',
+    'https://api.stg.pauboxlab.com/emailapi/v1/email/messages',
   ])('accepts %s', (url) => expect(isPauboxUrl(url)).toBe(true))
 
   it.each([
     'https://example.com/',
     'https://paubox.com.evil.example/',
     'https://evilpaubox.com/',
+    'https://pauboxlab.com.evil.example/',
+    'https://evilpauboxlab.com/',
     'not a url',
     undefined,
   ])('rejects %s', (url) => expect(isPauboxUrl(url)).toBe(false))
@@ -89,6 +92,7 @@ describe('productFromUrl', () => {
     expect(productFromUrl('https://api.paubox.com/v1/email/messages')).toBe('email')
     expect(productFromUrl('https://api.paubox.com/v1/marketing/subscribers/abc')).toBe('marketing')
     expect(productFromUrl('https://api.paubox.com/forms/x')).toBe('forms')
+    expect(productFromUrl('https://api.stg.pauboxlab.com/emailapi/v1/email/messages')).toBe('email')
     expect(productFromUrl('https://api.paubox.com/')).toBe('unknown')
     expect(productFromUrl(undefined)).toBe('unknown')
   })

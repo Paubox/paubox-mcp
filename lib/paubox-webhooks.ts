@@ -1,11 +1,12 @@
 import axios, { AxiosRequestConfig } from 'axios'
+import { PAUBOX_API_BASE_URL } from './paubox-api'
 import { HttpRequest } from './paubox-email'
 
 // The public gateway exposes only /v1/webhooks/endpoints and rewrites it onto
 // the service's own /v1/endpoints, so the producers' event-ingest route is not
 // reachable from here. The bare base is deliberately unrouted; every request
 // below carries the /endpoints resource.
-export const WEBHOOKS_API_BASE_URL = 'https://api.paubox.com/v1/webhooks'
+export const WEBHOOKS_API_BASE_URL = `${PAUBOX_API_BASE_URL}/v1/webhooks`
 
 /**
  * Events an endpoint can subscribe to.

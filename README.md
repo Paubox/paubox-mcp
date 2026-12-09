@@ -24,65 +24,25 @@ You don't host or clone anything to use Paubox MCP — Paubox runs the server at
 
 The rest of this README covers self-hosting and local development.
 
-## Proxy Configuration (Development/Testing)
+## Pointing at Another Paubox Environment
 
-For development or testing purposes, you can configure the MCP server to proxy requests to a custom endpoint instead of the official Paubox API.
-
-### Manual Setup
-
-To enable the proxy, you need to manually import the proxy module in your application. Add this import to your main application file or where you initialize your server:
-
-```typescript
-// Import this in your main app file to enable proxy functionality
-import './lib/paubox-proxy'
-```
-
-### Environment Variables
-
-Set these environment variables to enable proxy functionality:
+The hosted server calls `https://api.paubox.com` by default. Set `PAUBOX_API_BASE_URL` to use another environment; every client (email, forms, marketing, webhooks, and the key check on the authorize page) builds its URL from it.
 
 ```bash
-# Enable proxy mode
-PAUBOX_PROXY_ENABLED=true
+# Local development against a mock or local gateway
+PAUBOX_API_BASE_URL=http://localhost:8080
 
-# Custom base URL for proxying requests
-PAUBOX_CUSTOM_BASE_URL=https://your-custom-endpoint.com
+# Staging
+PAUBOX_API_BASE_URL=https://api.staging.paubox.net
+
+# pauboxlab staging: the Email API is served under /emailapi, and forms,
+# marketing and webhooks are not deployed there yet
+PAUBOX_API_BASE_URL=https://api.stg.pauboxlab.com/emailapi
 ```
 
-### How It Works
+Staging resolves to a private address, so it is reachable only from the Paubox network or VPN. Its certificate is issued by Paubox's internal certificate authority, which Node does not trust by default: point `NODE_EXTRA_CA_CERTS` at that CA's PEM file. Keys only work in the environment that issued them, so use a key created in that environment's dashboard.
 
-The proxy system uses axios interceptors to automatically redirect all Paubox API requests from:
-- `https://api.paubox.com/v1/email/`
-
-To your custom endpoint:
-- `https://your-custom-endpoint.com/v1/email/`
-
-The proxy replaces the original API domain (`https://api.paubox.com`) with your custom base URL while preserving the API path structure.
-
-### Use Cases
-
-- **Testing**: Point to a mock API server for testing
-- **Development**: Use a local development server
-- **Custom Deployment**: Route through your own proxy server
-- **Staging**: Use a staging environment
-
-### Example Configuration
-
-```bash
-# For local development
-PAUBOX_PROXY_ENABLED=true
-PAUBOX_CUSTOM_BASE_URL=http://localhost:8080
-
-# For staging environment
-PAUBOX_PROXY_ENABLED=true
-PAUBOX_CUSTOM_BASE_URL=https://staging-api.paubox.com
-```
-
-### Implementation Details
-
-The proxy is implemented in `lib/paubox-proxy.ts` and only initializes when the `PAUBOX_PROXY_ENABLED` environment variable is set to `true`. It intercepts all HTTP requests made by the email API client (`lib/paubox-email.ts`) and modifies the base URL accordingly.
-
-**Note**: The proxy is not automatically loaded by the MCP server to avoid test interference. You must manually import it if you want to use proxy functionality.
+The stdio package (`npx @paubox/mcp`) always calls production.
 
 ## Styling & Components
 
@@ -352,6 +312,9 @@ cp .env.example .env.local
 | Variable | Required | Description |
 |----------|----------|-------------|
 | `JWT_SECRET` | Yes | Signing secret for OAuth tokens. Generate with: `openssl rand -base64 32` |
+| `PAUBOX_API_BASE_URL` | No | Paubox API base. Defaults to `https://api.paubox.com`. See [Pointing at Another Paubox Environment](#pointing-at-another-paubox-environment). |
+| `PAUBOX_SIGN_IN_APPROVAL_URL` | No | The approval page on next.paubox.com. With `PAUBOX_IAM_URL`, turns on "Sign in with Paubox" on the authorize page. |
+| `PAUBOX_IAM_URL` | No | IAM base URL, where the sign-in code is redeemed for a new API key. Needs AWS credentials in the Paubox AWS account (the ECS task role in production). |
 | `PAUBOX_API_KEY` | No | Local-dev fallback. Honored only when `NODE_ENV !== 'production'` and no OAuth token or `x-paubox-*` headers are present. Deliberately ignored in production to prevent cross-user credential bleed. |
 
 ### Testing
