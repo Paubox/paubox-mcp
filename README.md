@@ -20,7 +20,7 @@ This MCP server enables AI assistants to send secure, HIPAA-compliant emails thr
 
 ## For Paubox Customers
 
-You don't host or clone anything to use Paubox MCP — Paubox runs the server at `https://mcp.paubox.com/mcp`. Add it as a connector in your AI client and enter your Paubox API key in the connector configuration form when prompted. See [Connecting to AI Assistants](#connecting-to-ai-assistants) below for client-specific setup.
+You don't host or clone anything to use Paubox MCP — Paubox runs the server at `https://mcp.paubox.com/mcp`. Add it as a connector in your AI client, then click **Sign In with Paubox** and approve the connection in your Paubox account. Paubox creates an API key for that connection, so you don't need to copy one. You can also paste an existing API key instead. See [Connecting to AI Assistants](#connecting-to-ai-assistants) below for client-specific setup.
 
 The rest of this README covers self-hosting and local development.
 
@@ -75,16 +75,31 @@ Available Paubox components include:
 The API key is set on the connection, never passed in a tool call, so it doesn't travel through the AI model's context. There are two ways to provide it on the hosted server, in resolution priority order:
 
 - **Custom connector headers** (highest priority): Set `x-paubox-api-key` as a custom request header on the connector. Some MCP clients expose this in Advanced Settings when adding a custom connector.
-- **OAuth (recommended for Claude.ai and Claude Desktop)**: Add the connector URL and a "Configure Paubox" form appears automatically. Enter your API key once — the client stores a short-lived encrypted Bearer token and sends it on every future request. The key is validated against the Paubox API at the moment you submit the form, so typos or expired keys are caught immediately.
+- **OAuth (recommended)**: Add the connector URL and a "Configure Paubox" page opens. Click **Sign In with Paubox** to approve the connection in your Paubox account, or paste an existing key under **Or use an API key**. Either way, the client stores a short-lived encrypted Bearer token and sends it on every future request. A pasted key is checked against the Paubox API when you submit the form, so typos or expired keys are caught immediately.
+
+#### Sign In with Paubox
+
+1. On the "Configure Paubox" page (`https://mcp.paubox.com/oauth/authorize`), click **Sign In with Paubox**. Sign in to Paubox if you aren't already.
+2. On the approval page (`https://next.paubox.com/mcp/approval`), choose what the connection can do:
+   - **Account**: shown only if you have more than one account
+   - **Scopes**: any of Email API, Marketing and Forms. Full access is never granted.
+   - **Domain**: **All Domains** or one sending domain
+3. Click **Approve**, or **Cancel** to stop without connecting.
+
+Only an admin of the account can approve. Other users are told to ask an admin.
+
+Each approval creates a new API key named like "Claude (MCP), connected Dec 9, 2026 by Pat Lee". You can see and delete it in [Settings › API Keys](https://next.paubox.com/settings/api_keys); deleting it revokes that connection's access. Reconnecting creates another key and doesn't replace the old one, so delete keys you no longer use.
+
+Sign-in works with claude.ai, Claude Desktop, ChatGPT, Cursor and Claude Code when it connects to the hosted server (`claude mcp add --transport http paubox https://mcp.paubox.com/mcp`).
 
 #### Claude.ai — Claude Connectors (recommended)
 
-1. Go to [claude.ai](https://claude.ai) and open **Settings → Integrations**
-2. Click **Add connector** and enter URL `https://mcp.paubox.com/mcp`
-3. A "Configure Paubox" form opens — enter your API key
-4. Click **Save**
+1. Go to [claude.ai](https://claude.ai) and open **Settings → Connectors**
+2. Click **Add custom connector**, name it Paubox, enter URL `https://mcp.paubox.com/mcp` and click **Add**
+3. Click **Connect** on the new connector. A "Configure Paubox" page opens.
+4. Click **Sign In with Paubox** and approve the connection (see [Sign In with Paubox](#sign-in-with-paubox)). Or, under **Or use an API key**, paste your key and click **Save**.
 
-Claude stores your API key as a secure token in the system keychain and sends it automatically on every request. You never need to include credentials in your prompts.
+Claude stores the resulting token securely and sends it automatically on every request. You never need to include credentials in your prompts.
 
 #### Claude Code
 
@@ -114,7 +129,7 @@ Claude Code spawns the package locally and injects the API key as an environment
 }
 ```
 
-4. Save the file — Claude Desktop will open a browser window to the "Configure Paubox" form to collect your API key.
+4. Save the file. Claude Desktop opens a browser window to the "Configure Paubox" page, where you click **Sign In with Paubox** or paste an API key.
 
 #### Cursor (for local testing)
 
@@ -313,7 +328,7 @@ cp .env.example .env.local
 |----------|----------|-------------|
 | `JWT_SECRET` | Yes | Signing secret for OAuth tokens. Generate with: `openssl rand -base64 32` |
 | `PAUBOX_API_BASE_URL` | No | Paubox API base. Defaults to `https://api.paubox.com`. See [Pointing at Another Paubox Environment](#pointing-at-another-paubox-environment). |
-| `PAUBOX_SIGN_IN_APPROVAL_URL` | No | The approval page on next.paubox.com. With `PAUBOX_IAM_URL`, turns on "Sign in with Paubox" on the authorize page. |
+| `PAUBOX_SIGN_IN_APPROVAL_URL` | No | The approval page on next.paubox.com (`https://next.paubox.com/mcp/approval` in production). When this and `PAUBOX_IAM_URL` are both set, the authorize page offers **Sign In with Paubox** above the API key form; otherwise it shows only the key form. |
 | `PAUBOX_IAM_URL` | No | IAM base URL, where the sign-in code is redeemed for a new API key. Needs AWS credentials in the Paubox AWS account (the ECS task role in production). |
 | `PAUBOX_API_KEY` | No | Local-dev fallback. Honored only when `NODE_ENV !== 'production'` and no OAuth token or `x-paubox-*` headers are present. Deliberately ignored in production to prevent cross-user credential bleed. |
 
