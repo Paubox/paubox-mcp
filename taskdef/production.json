@@ -18,7 +18,9 @@
       "essential": true,
       "environment": [
         { "name": "PORT", "value": "3000" },
-        { "name": "NODE_ENV", "value": "production" }
+        { "name": "NODE_ENV", "value": "production" },
+        { "name": "PAUBOX_SIGN_IN_APPROVAL_URL", "value": "https://next.paubox.com/mcp/approval" },
+        { "name": "PAUBOX_IAM_URL", "value": "https://iam.prod.paubox.net" }
       ],
       "mountPoints": [],
       "volumesFrom": [],
