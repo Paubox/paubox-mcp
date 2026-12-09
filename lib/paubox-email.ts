@@ -28,7 +28,8 @@ export interface SendEmailOptions {
 
 export interface SendEmailResponse {
   sourceTrackingId?: string
-  data?: { message_id?: string }
+  // "Service OK"; the message ID only comes back from /message_receipt.
+  data?: string
   errors?: unknown
 }
 
@@ -123,7 +124,7 @@ async function request(
 }
 
 // Sends a secure email via POST /messages. Returns the parsed response body,
-// which on success includes sourceTrackingId and data.message_id.
+// which on success includes sourceTrackingId.
 export async function sendEmail(
   apiKey: string,
   options: SendEmailOptions,

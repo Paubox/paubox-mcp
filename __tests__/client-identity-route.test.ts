@@ -51,7 +51,10 @@ beforeAll(async () => {
     req.resume()
     req.on('end', () => {
       res.writeHead(respondStatus, { 'Content-Type': 'application/json' })
-      res.end(JSON.stringify({ errors: [{ code: respondStatus, title: 'Error', details: 'simulated' }] }))
+      res.end(JSON.stringify(respondStatus < 300
+        // pb_email_api's CreateResponse for POST /v1/email/messages.
+        ? { sourceTrackingId: 'trk-sent-1', customHeaders: {}, data: 'Service OK' }
+        : { errors: [{ code: respondStatus, title: 'Error', details: 'simulated' }] }))
     })
   })
   const { key, cert } = selfSignedCert()
@@ -103,6 +106,24 @@ async function callTool(name: string, args: Record<string, unknown>) {
 }
 
 const REQUEST_ID = /^pbmcp-[0-9a-f-]{36}$/
+
+describe('send_secure_email result', () => {
+  it('reports the source tracking id and no field the send response lacks', async () => {
+    respondStatus = 200
+    const result = await callTool('send_secure_email', {
+      from: 'sender@example.com',
+      to: ['recipient@example.com'],
+      subject: 'subject',
+      message: 'body',
+    })
+
+    const text = result.content[0].text
+    expect(text).toContain('✅ Email sent successfully!')
+    expect(text).toContain('Source Tracking ID: trk-sent-1')
+    expect(text).not.toContain('Message ID')
+    expect(text).not.toContain('undefined')
+  })
+})
 
 describe('hosted server client identification (ADR-050)', () => {
   it('identifies itself to the Email API and returns the request id on failure', async () => {

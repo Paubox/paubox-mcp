@@ -44,7 +44,7 @@ interface SendMessageOptions {
 
 interface EmailApiResponse {
   sourceTrackingId?: string
-  data?: { message_id?: string }
+  data?: unknown
   errors?: unknown
 }
 
@@ -293,7 +293,7 @@ server.tool(
         content: [
           {
             type: "text" as const,
-            text: `Email sent\n\nFrom: ${from}\nTo: ${to.join(", ")}\nSubject: ${subject}\nSource Tracking ID: ${response.sourceTrackingId}\nMessage ID: ${response.data?.message_id}\n\nSave the Source Tracking ID to check delivery status later.`,
+            text: `Email sent\n\nFrom: ${from}\nTo: ${to.join(", ")}\nSubject: ${subject}\nSource Tracking ID: ${response.sourceTrackingId}\n\nSave the Source Tracking ID to check delivery status later.`,
           },
         ],
       }

@@ -223,7 +223,7 @@ const mcpHandler = createMcpHandler(
             content: [
               {
                 type: "text",
-                text: `✅ Email sent successfully!\n\n📧 From: ${from}\n📧 To: ${to.join(", ")}\n📋 Subject: ${subject}\n🔍 Source Tracking ID: ${response.sourceTrackingId}\n🆔 Message ID: ${response.data?.message_id}\n\n💡 Save the Source Tracking ID to check delivery status later.`,
+                text: `✅ Email sent successfully!\n\n📧 From: ${from}\n📧 To: ${to.join(", ")}\n📋 Subject: ${subject}\n🔍 Source Tracking ID: ${response.sourceTrackingId}\n\n💡 Save the Source Tracking ID to check delivery status later.`,
               },
             ],
           }
