@@ -134,8 +134,10 @@ export function allowRequest(key: string, now = Date.now()): boolean {
 }
 
 function clientKey(req: Request): string {
+  // Rightmost entry: our load balancer appends the address it saw, and every
+  // entry left of it is whatever the client sent.
   const forwarded = req.headers.get('x-forwarded-for')
-  if (forwarded) return forwarded.split(',')[0].trim()
+  if (forwarded) return forwarded.split(',').pop()!.trim()
   return req.headers.get('x-real-ip') ?? 'unknown'
 }
 

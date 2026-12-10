@@ -236,6 +236,14 @@ describe('handleFeedbackRequest', () => {
     expect(limited.headers.get('retry-after')).toBe('600')
     expect((await handleFeedbackRequest(feedbackRequest(valid, { 'x-forwarded-for': '198.51.100.1' }))).status).toBe(202)
   })
+
+  it('keys on the address the load balancer appended, not a spoofed leftmost entry', async () => {
+    for (let i = 0; i < RATE_LIMIT_MAX; i++) {
+      await handleFeedbackRequest(feedbackRequest(valid, { 'x-forwarded-for': `10.0.0.${i}, 203.0.113.9` }))
+    }
+    const spoofed = feedbackRequest(valid, { 'x-forwarded-for': '10.9.9.9, 203.0.113.9' })
+    expect((await handleFeedbackRequest(spoofed)).status).toBe(429)
+  })
 })
 
 describe('allowRequest', () => {
