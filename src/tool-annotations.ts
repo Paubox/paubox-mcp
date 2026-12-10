@@ -94,6 +94,13 @@ export const TOOL_ANNOTATIONS: Record<string, ToolAnnotations> = {
   get_campaign_analytics: read("Get campaign analytics"),
   get_marketing_bulk_job: read("Get marketing bulk job status"),
 
+  // Sending domains
+  list_sending_domains: read("List sending domains"),
+  add_sending_domain: write("Add sending domain", { destructive: false, idempotent: true }),
+  get_sending_domain: read("Get sending domain"),
+  verify_sending_domain: write("Verify sending domain", { destructive: false, idempotent: true }),
+  delete_sending_domain: write("Delete sending domain", { destructive: true, idempotent: true }),
+
   // Inbound email
   list_receiving_domains: read("List receiving domains"),
   create_receiving_domain: write("Create receiving domain", { destructive: false }),

@@ -1,6 +1,6 @@
 {
   "name": "@paubox/mcp",
-  "version": "2.1.2",
+  "version": "2.3.0",
   "repository": {
     "type": "git",
     "url": "git+https://github.com/Paubox/paubox-mcp.git"
@@ -25,6 +25,7 @@
     "test": "next build && NODE_OPTIONS=--experimental-vm-modules jest --runInBand --forceExit"
   },
   "dependencies": {
+    "@aws-sdk/credential-provider-node": "^3.972.101",
     "@hookform/resolvers": "^5.2.2",
     "@modelcontextprotocol/sdk": "^1.29.0",
     "@radix-ui/react-accordion": "1.2.12",
@@ -55,6 +56,8 @@
     "@radix-ui/react-toggle-group": "1.1.10",
     "@radix-ui/react-tooltip": "1.2.7",
     "@sentry/nextjs": "^10.51.0",
+    "@smithy/hash-node": "^4.5.2",
+    "@smithy/signature-v4": "^5.7.6",
     "autoprefixer": "^10.5.0",
     "axios": "^1.16.0",
     "class-variance-authority": "^0.7.1",

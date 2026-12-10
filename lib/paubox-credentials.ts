@@ -1,4 +1,5 @@
 import axios, { AxiosRequestConfig } from 'axios'
+import { EMAIL_API_BASE_URL } from './paubox-email'
 
 export type CredentialCheckResult =
   | { ok: true }
@@ -60,7 +61,7 @@ export async function checkPauboxCredentials(
   }
 
   const url =
-    'https://api.paubox.com/v1/email' +
+    EMAIL_API_BASE_URL +
     '/message_receipt?sourceTrackingId=00000000-0000-0000-0000-000000000000'
 
   try {

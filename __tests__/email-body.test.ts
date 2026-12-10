@@ -156,7 +156,7 @@ describe('paubox-email attachments pass-through', () => {
     const calls: HttpConfig[] = []
     const fn: HttpRequest = async (config) => {
       calls.push(config)
-      return { status: 200, data: { sourceTrackingId: 'trk_1', data: { message_id: 'm1' } } }
+      return { status: 200, data: { sourceTrackingId: 'trk_1', data: 'Service OK' } }
     }
     return { fn, calls }
   }

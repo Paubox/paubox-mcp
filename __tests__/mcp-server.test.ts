@@ -145,6 +145,34 @@ describe('Paubox MCP Server', () => {
         }
       });
 
+      it('should register the sending domain tools', async () => {
+        const res = await request(testServer.baseUrl)
+          .post('/mcp')
+          .set('Content-Type', 'application/json')
+          .set('Accept', 'application/json, text/event-stream')
+          .set(TEST_AUTH_HEADERS)
+          .send({
+            jsonrpc: '2.0',
+            id: 104,
+            method: 'tools/list'
+          });
+
+        expect(res.statusCode).toBe(200);
+        const data = parseSse(res.text);
+        const tools: { name: string; annotations?: { destructiveHint?: boolean } }[] = data.result.tools;
+        const byName = new Map(tools.map((tool) => [tool.name, tool]));
+        for (const name of [
+          'list_sending_domains',
+          'add_sending_domain',
+          'get_sending_domain',
+          'verify_sending_domain',
+          'delete_sending_domain',
+        ]) {
+          expect(byName.has(name)).toBe(true);
+        }
+        expect(byName.get('delete_sending_domain')?.annotations?.destructiveHint).toBe(true);
+      });
+
       it('should register the receiving (inbound email) tools', async () => {
         const res = await request(testServer.baseUrl)
           .post('/mcp')

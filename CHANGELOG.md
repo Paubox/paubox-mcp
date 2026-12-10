@@ -6,6 +6,30 @@ This changelog tracks the **`@paubox/mcp` npm package** — the stdio server tha
 AI clients spawn locally. The hosted server at `https://mcp.paubox.com/mcp` is
 deployed independently from `main` and is not versioned here.
 
+## [2.3.0](https://github.com/Paubox/paubox-mcp/compare/v2.1.2...v2.3.0) (2026-12-09)
+
+
+### ⚠ BREAKING CHANGES
+
+* remove the apiKey tool parameter from the hosted MCP server ([#97](https://github.com/Paubox/paubox-mcp/issues/97))
+
+### Features
+
+* **oauth:** add Sign in with Paubox and more MCP client callbacks ([#100](https://github.com/Paubox/paubox-mcp/issues/100)) ([ad0747d](https://github.com/Paubox/paubox-mcp/commit/ad0747d372911f5f8cd2ce9abba0f95aa2a598bb))
+* remove the apiKey tool parameter from the hosted MCP server ([#97](https://github.com/Paubox/paubox-mcp/issues/97)) ([983898e](https://github.com/Paubox/paubox-mcp/commit/983898eaba910a267df7f00521738ea96aae3ec4))
+* sending domain tools for adding, verifying and removing the domains an account sends from ([#103](https://github.com/Paubox/paubox-mcp/issues/103)) ([68be703](https://github.com/Paubox/paubox-mcp/commit/68be70307790afb2c839dffb7e2df5e352f381ee))
+* turn on Sign in with Paubox in production ([#104](https://github.com/Paubox/paubox-mcp/issues/104)) ([170cb97](https://github.com/Paubox/paubox-mcp/commit/170cb9799d90f2d31f9c1dd043c25e67bcc27f86))
+
+
+### Bug Fixes
+
+* drop the always-undefined Message ID from send results ([#105](https://github.com/Paubox/paubox-mcp/issues/105)) ([8b45e80](https://github.com/Paubox/paubox-mcp/commit/8b45e80f53ad331d29b9126d8517cea575cae66a))
+
+
+### Miscellaneous Chores
+
+* release 2.3.0 ([#107](https://github.com/Paubox/paubox-mcp/issues/107)) ([ddc9db4](https://github.com/Paubox/paubox-mcp/commit/ddc9db49fb50de32ad1e5dc24ab22861508983b3))
+
 ## [2.1.2](https://github.com/Paubox/paubox-mcp/compare/v2.1.1...v2.1.2) (2026-12-02)
 
 
