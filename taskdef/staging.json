@@ -18,12 +18,15 @@
       "essential": true,
       "environment": [
         { "name": "PORT", "value": "3000" },
-        { "name": "NODE_ENV", "value": "staging" }
+        { "name": "NODE_ENV", "value": "staging" },
+        { "name": "PAUBOX_FEEDBACK_FROM", "value": "agent-feedback-bot@paubox.com" },
+        { "name": "PAUBOX_FEEDBACK_TO", "value": "agent-feedback@paubox.com" }
       ],
       "mountPoints": [],
       "volumesFrom": [],
       "secrets": [
-        { "name": "JWT_SECRET", "valueFrom": "arn:aws:ssm:us-west-2:285263271540:parameter/staging/pb-mcp-server/JWT_SECRET" }
+        { "name": "JWT_SECRET", "valueFrom": "arn:aws:ssm:us-west-2:285263271540:parameter/staging/pb-mcp-server/JWT_SECRET" },
+        { "name": "PAUBOX_FEEDBACK_API_KEY", "valueFrom": "arn:aws:ssm:us-west-2:285263271540:parameter/staging/pb-mcp-server/PAUBOX_FEEDBACK_API_KEY" }
       ],
       "logConfiguration": {
         "logDriver": "awslogs",
