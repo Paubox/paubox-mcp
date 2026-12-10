@@ -266,6 +266,7 @@ The following tools manage forms and their submissions. Unlike `get_form` and `s
 - `list_forms`: List a customer's forms with search, sorting, archived/active filters, and pagination (`customerId` defaults to the API key's customer)
 - `create_form`: Create a new form from a title, field schema (`formJson`), and `customerId`, with optional description, HTML/CSS, notification recipients, and signable settings
 - `update_form`: Partially update a form — title, description, `formJson`, vanity URL, recipients, active status, or subscription list
+  - `formJson` is `{"body": [components]}` in the dashboard builder's format. Both tools fill in the builder's default properties, missing component ids and a Submit button, because pb_rforms only checks component types and a form missing builder properties crashes the dashboard editor
 - `archive_form` / `unarchive_form`: Archive a form (deactivates it) or restore it
 - `copy_form`: Duplicate an existing form under a new title
 - `get_form_stats`: Active form count, total submissions, and submissions in the last 7 days

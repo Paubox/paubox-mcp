@@ -18,6 +18,7 @@ import {
   FormSubmission,
   validateFormId,
 } from '../../lib/paubox-forms'
+import { FORM_JSON_DESCRIPTION } from '../../lib/form-json'
 import {
   ANALYTICS_REPORTS,
   AnalyticsReport,
@@ -695,7 +696,7 @@ const mcpHandler = createMcpHandler(
       "Create a new Paubox Form. Requires an API key with the \"forms\" scope. Provide the form title, field schema (formJson), and the customer ID that owns the form.",
       {
         title: z.string().min(1, "Title is required").describe("Form title"),
-        formJson: z.union([z.record(z.string(), z.unknown()), z.string()]).describe("Form field schema as a JSON object (form_json). Pass the object itself; a JSON-encoded string will be parsed."),
+        formJson: z.union([z.record(z.string(), z.unknown()), z.string()]).describe(FORM_JSON_DESCRIPTION),
         customerId: z.number().int().describe("Paubox customer ID that owns the form"),
         description: z.string().optional().describe("Form description"),
         formHtml: z.string().optional().describe("Rendered form HTML"),
@@ -768,7 +769,7 @@ const mcpHandler = createMcpHandler(
         formId: z.string().min(1, "Form ID is required").describe("UUID of the form to update"),
         title: z.string().optional().describe("New form title"),
         description: z.string().optional().describe("New form description"),
-        formJson: z.union([z.record(z.string(), z.unknown()), z.string()]).optional().describe("New form field schema as a JSON object (form_json). Pass the object itself; a JSON-encoded string will be parsed."),
+        formJson: z.union([z.record(z.string(), z.unknown()), z.string()]).optional().describe(FORM_JSON_DESCRIPTION),
         vanityUrl: z.string().optional().describe("New vanity URL slug"),
         recipient: z.string().optional().describe("Comma-separated email addresses that receive submission notifications"),
         active: z.boolean().optional().describe("Set the form's active status"),
