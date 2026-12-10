@@ -242,9 +242,16 @@ describe('handleFeedbackRequest', () => {
     expect(pulled).toBeLessThan(10)
   })
 
-  it('does not let HTTP callers claim the hosted source', async () => {
-    const res = await handleFeedbackRequest(feedbackRequest({ ...valid, source: 'mcp-hosted' }))
+  it.each(['mcp-hosted', ' mcp-hosted ', 'mcp-hosted\n'])('does not let HTTP callers claim the hosted source (%j)', async (source) => {
+    const res = await handleFeedbackRequest(feedbackRequest({ ...valid, source }))
     expect(res.status).toBe(400)
+  })
+
+  it('accepts only the application/json media type, so browsers must preflight', async () => {
+    const send = (contentType: string) => handleFeedbackRequest(feedbackRequest(valid, { 'Content-Type': contentType }))
+    expect((await send('text/plain; charset=application/json')).status).toBe(415)
+    expect((await send('application/jsonx')).status).toBe(415)
+    expect((await send('Application/JSON; charset=utf-8')).status).toBe(202)
   })
 
   it('rate limits per client address', async () => {

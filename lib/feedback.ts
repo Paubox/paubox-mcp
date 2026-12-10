@@ -174,8 +174,10 @@ export async function handleFeedbackRequest(req: Request): Promise<Response> {
     return json(429, { error: 'rate_limited' }, { 'Retry-After': String(RATE_LIMIT_WINDOW_MS / 1000) })
   }
 
-  const contentType = req.headers.get('content-type') ?? ''
-  if (!contentType.toLowerCase().includes('application/json')) {
+  // Exact media type: `text/plain; charset=application/json` would pass a
+  // substring check, and browsers send text/plain cross-origin without a preflight.
+  const mediaType = (req.headers.get('content-type') ?? '').split(';')[0].trim().toLowerCase()
+  if (mediaType !== 'application/json') {
     return json(415, { error: 'unsupported_media_type', errors: ['send Content-Type: application/json'] })
   }
 
@@ -199,7 +201,9 @@ export async function handleFeedbackRequest(req: Request): Promise<Response> {
 
   // The endpoint serves the stdio package and the CLI; the hosted tool calls
   // submitFeedback directly. Don't let an HTTP caller claim to be the hosted tool.
-  if (raw && typeof raw === 'object' && (raw as Record<string, unknown>).source === 'mcp-hosted') {
+  // Checked on the validated payload, so " mcp-hosted" can't slip past before trimming.
+  const checked = validateFeedback(raw)
+  if (checked.ok && checked.payload.source === 'mcp-hosted') {
     return json(400, { error: 'invalid_feedback', errors: ['source must be mcp-stdio or cli'] })
   }
 
