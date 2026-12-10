@@ -60,10 +60,11 @@ export function validateBulkJobId(raw: string, field = 'bulkJobId'): string {
   return trimmed
 }
 
-// Subscription lists and campaign mailings key on integer ids, while
-// subscribers, dynamic lists, and custom field types key on uuid. Integer ids
-// still reach a URL path (subscribed_count, list scoping), so validate them
-// rather than interpolating caller text directly.
+// Campaign mailings, sends, drips, and tracking links key on integer ids.
+// Subscription lists, subscribers, dynamic lists, and custom field types key
+// on uuid (list_subscription_lists returns uuids, and the API accepts them as
+// subscription_list_id). Integer ids still reach a URL or query, so validate
+// them rather than passing caller text through.
 export function validateIntegerId(raw: number | string, field: string): string {
   const value = typeof raw === 'number' ? raw : Number(raw.trim())
   if (!Number.isInteger(value) || value <= 0) {
@@ -136,7 +137,7 @@ export type SubscriberData = {
 
 export type ListSubscribersParams = {
   search?: string
-  subscriptionListId?: number
+  subscriptionListId?: string
   dynamicListId?: string
   orderBy?: string
   order?: 'asc' | 'desc'
@@ -296,7 +297,7 @@ export function createMarketingClient({
       const query: Record<string, string | number | boolean> = {}
       if (params.search !== undefined) query.search = params.search
       if (params.subscriptionListId !== undefined) {
-        query.subscription_list_id = validateIntegerId(params.subscriptionListId, 'subscriptionListId')
+        query.subscription_list_id = validateMarketingUuid(params.subscriptionListId, 'subscriptionListId')
       }
       if (params.dynamicListId !== undefined) {
         query.dynamic_list_id = validateMarketingUuid(params.dynamicListId, 'dynamicListId')
@@ -313,12 +314,12 @@ export function createMarketingClient({
 
     async getSubscriber(
       subscriberId: string,
-      options: { subscriptionListId?: number; dynamicListId?: string; withStats?: boolean } = {},
+      options: { subscriptionListId?: string; dynamicListId?: string; withStats?: boolean } = {},
     ): Promise<unknown> {
       const safeId = validateMarketingUuid(subscriberId, 'subscriberId')
       const query: Record<string, string | number | boolean> = {}
       if (options.subscriptionListId !== undefined) {
-        query.subscription_list_id = validateIntegerId(options.subscriptionListId, 'subscriptionListId')
+        query.subscription_list_id = validateMarketingUuid(options.subscriptionListId, 'subscriptionListId')
       }
       if (options.dynamicListId !== undefined) {
         query.dynamic_list_id = validateMarketingUuid(options.dynamicListId, 'dynamicListId')
@@ -334,11 +335,11 @@ export function createMarketingClient({
 
     async createSubscriber(
       subscriber: SubscriberData,
-      subscriptionListId?: number,
+      subscriptionListId?: string,
     ): Promise<unknown> {
       const body: Record<string, unknown> = { subscriber: toSubscriberPayload(subscriber, true) }
       if (subscriptionListId !== undefined) {
-        body.subscription_list_id = validateIntegerId(subscriptionListId, 'subscriptionListId')
+        body.subscription_list_id = validateMarketingUuid(subscriptionListId, 'subscriptionListId')
       }
       const data = await request<unknown>({ method: 'post', url: '/subscribers', data: body })
       return flattenDocument(data)
@@ -347,12 +348,12 @@ export function createMarketingClient({
     async updateSubscriber(
       subscriberId: string,
       subscriber: SubscriberData,
-      subscriptionListId?: number,
+      subscriptionListId?: string,
     ): Promise<unknown> {
       const safeId = validateMarketingUuid(subscriberId, 'subscriberId')
       const body: Record<string, unknown> = { subscriber: toSubscriberPayload(subscriber, false) }
       if (subscriptionListId !== undefined) {
-        body.subscription_list_id = validateIntegerId(subscriptionListId, 'subscriptionListId')
+        body.subscription_list_id = validateMarketingUuid(subscriptionListId, 'subscriptionListId')
       }
       const data = await request<unknown>(
         { method: 'patch', url: `/subscribers/${encodeURIComponent(safeId)}`, data: body },
@@ -361,10 +362,10 @@ export function createMarketingClient({
       return flattenDocument(data)
     },
 
-    async getSubscribedCount(subscriptionListId?: number): Promise<unknown> {
+    async getSubscribedCount(subscriptionListId?: string): Promise<unknown> {
       const query: Record<string, string> = {}
       if (subscriptionListId !== undefined) {
-        query.subscription_list_id = validateIntegerId(subscriptionListId, 'subscriptionListId')
+        query.subscription_list_id = validateMarketingUuid(subscriptionListId, 'subscriptionListId')
       }
       return request<unknown>({
         method: 'get',

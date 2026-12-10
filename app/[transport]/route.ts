@@ -1065,7 +1065,7 @@ const mcpHandler = createMcpHandler(
       "List Paubox Email Marketing subscribers. Supports full-text search, scoping to a subscription list or dynamic list, ordering, and pagination. Omit subscriptionListId to search the account's default \"All contacts\" list.",
       {
         search: z.string().optional().describe("Search text; defaults to all subscribers"),
-        subscriptionListId: z.number().int().positive().optional().describe("Restrict to a subscription list (integer ID from list_subscription_lists)"),
+        subscriptionListId: z.string().optional().describe("Restrict to a subscription list (UUID from list_subscription_lists)"),
         dynamicListId: z.string().optional().describe("Restrict to a dynamic list (UUID from list_dynamic_lists)"),
         orderBy: z.string().optional().describe("Sort field (default created_at)"),
         order: z.enum(["asc", "desc"]).optional().describe("Sort direction (default desc)"),
@@ -1075,7 +1075,7 @@ const mcpHandler = createMcpHandler(
       },
       async ({ search, subscriptionListId, dynamicListId, orderBy, order, page, items, withStats }: {
         search?: string;
-        subscriptionListId?: number;
+        subscriptionListId?: string;
         dynamicListId?: string;
         orderBy?: string;
         order?: "asc" | "desc";
@@ -1103,13 +1103,13 @@ const mcpHandler = createMcpHandler(
       "Retrieve one Paubox Email Marketing subscriber by UUID, including custom field values and the subscription lists they belong to.",
       {
         subscriberId: z.string().min(1, "Subscriber ID is required").describe("Subscriber UUID"),
-        subscriptionListId: z.number().int().positive().optional().describe("Report subscribed/unsubscribed relative to this subscription list"),
+        subscriptionListId: z.string().optional().describe("Report subscribed/unsubscribed relative to this subscription list (UUID from list_subscription_lists)"),
         dynamicListId: z.string().optional().describe("Report subscribed/unsubscribed relative to this dynamic list (UUID)"),
         withStats: z.boolean().optional().describe("Include this subscriber's delivery statistics"),
       },
       async ({ subscriberId, subscriptionListId, dynamicListId, withStats }: {
         subscriberId: string;
-        subscriptionListId?: number;
+        subscriptionListId?: string;
         dynamicListId?: string;
         withStats?: boolean;
       }) => {
@@ -1138,7 +1138,7 @@ const mcpHandler = createMcpHandler(
           name: z.string().describe("Custom field name"),
           value: z.unknown().describe("Custom field value"),
         })).optional().describe("Custom field name/value pairs"),
-        subscriptionListId: z.number().int().positive().optional().describe("Additional subscription list to subscribe them to"),
+        subscriptionListId: z.string().optional().describe("Additional subscription list to subscribe them to (UUID from list_subscription_lists)"),
       },
       async ({ email, phoneNumber, firstName, lastName, customFields, subscriptionListId }: {
         email?: string;
@@ -1146,7 +1146,7 @@ const mcpHandler = createMcpHandler(
         firstName?: string;
         lastName?: string;
         customFields?: Array<{ name: string; value: unknown }>;
-        subscriptionListId?: number;
+        subscriptionListId?: string;
       }) => {
         try {
           const { apiKey } = resolveCredentials()
@@ -1177,7 +1177,7 @@ const mcpHandler = createMcpHandler(
           name: z.string().describe("Custom field name"),
           value: z.unknown().describe("Custom field value"),
         })).optional().describe("Custom field name/value pairs to set"),
-        subscriptionListId: z.number().int().positive().optional().describe("Subscription list to also subscribe them to"),
+        subscriptionListId: z.string().optional().describe("Subscription list to also subscribe them to (UUID from list_subscription_lists)"),
       },
       async ({ subscriberId, email, phoneNumber, firstName, lastName, customFields, subscriptionListId }: {
         subscriberId: string;
@@ -1186,7 +1186,7 @@ const mcpHandler = createMcpHandler(
         firstName?: string;
         lastName?: string;
         customFields?: Array<{ name: string; value: unknown }>;
-        subscriptionListId?: number;
+        subscriptionListId?: string;
       }) => {
         try {
           const { apiKey } = resolveCredentials()
@@ -1209,9 +1209,9 @@ const mcpHandler = createMcpHandler(
       "get_subscribed_count",
       "Get the number of currently subscribed (not unsubscribed, not deleted) contacts on a Paubox Email Marketing subscription list. Defaults to the \"All contacts\" list.",
       {
-        subscriptionListId: z.number().int().positive().optional().describe("Subscription list ID (defaults to the account's default list)"),
+        subscriptionListId: z.string().optional().describe("Subscription list UUID from list_subscription_lists (defaults to the account's default list)"),
       },
-      async ({ subscriptionListId }: { subscriptionListId?: number }) => {
+      async ({ subscriptionListId }: { subscriptionListId?: string }) => {
         try {
           const { apiKey } = resolveCredentials()
           if (!apiKey) {
@@ -1257,7 +1257,7 @@ const mcpHandler = createMcpHandler(
 
     server.tool(
       "list_subscription_lists",
-      "List Paubox Email Marketing subscription lists (static audiences) with their integer IDs, subscriber counts, and which one is the default \"All contacts\" list. The IDs returned here are what subscriptionListId expects elsewhere.",
+      "List Paubox Email Marketing subscription lists (static audiences) with their UUIDs, subscriber counts, and which one is the default \"All contacts\" list. The IDs returned here are what subscriptionListId expects elsewhere.",
       {
         orderBy: z.string().optional().describe("Sort field (default name)"),
         order: z.enum(["asc", "desc"]).optional().describe("Sort direction (default asc)"),
@@ -1285,7 +1285,7 @@ const mcpHandler = createMcpHandler(
 
     server.tool(
       "create_subscription_list",
-      "Create a new (empty) Paubox Email Marketing subscription list. Returns the list's integer ID for use with create_subscriber and list_subscribers.",
+      "Create a new (empty) Paubox Email Marketing subscription list. Returns the list's UUID for use with create_subscriber and list_subscribers.",
       {
         name: z.string().min(1, "Name is required").describe("Name for the new subscription list"),
       },

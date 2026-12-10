@@ -304,8 +304,8 @@ confirmation model first.
 **Audiences**
 
 - `list_marketing_lists`: All audiences — static subscription lists and filter-based dynamic lists — in one view with subscriber counts
-- `list_subscription_lists`: Static lists with their integer IDs, subscriber counts, and which is the default "All contacts" list. These IDs are what `subscriptionListId` expects elsewhere
-- `create_subscription_list`: Create a new empty subscription list and return its integer ID
+- `list_subscription_lists`: Static lists with their UUIDs, subscriber counts, and which is the default "All contacts" list. These IDs are what `subscriptionListId` expects elsewhere
+- `create_subscription_list`: Create a new empty subscription list and return its UUID
 - `list_dynamic_lists`: Filter-based segments with their UUIDs, filter definitions, and subscriber counts
 
 **Campaigns and reporting**
