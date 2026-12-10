@@ -6,6 +6,13 @@ This changelog tracks the **`@paubox/mcp` npm package** — the stdio server tha
 AI clients spawn locally. The hosted server at `https://mcp.paubox.com/mcp` is
 deployed independently from `main` and is not versioned here.
 
+## [2.6.0](https://github.com/Paubox/paubox-mcp/compare/v2.5.0...v2.6.0) (2026-12-10)
+
+
+### Features
+
+* paubox.toml tools (pull, plan, apply project config) ([#111](https://github.com/Paubox/paubox-mcp/issues/111)) ([363076d](https://github.com/Paubox/paubox-mcp/commit/363076d8b6fd023c1b8511fbd0f68570169e667b))
+
 ## [2.5.0](https://github.com/Paubox/paubox-mcp/compare/v2.4.0...v2.5.0) (2026-12-10)
 
 
