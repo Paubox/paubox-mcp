@@ -27,6 +27,8 @@ import { createReceivingClient } from '../../lib/paubox-receiving'
 import { createDomainsClient } from '../../lib/paubox-domains'
 import { DOMAIN_TOOL_DESCRIPTIONS } from '../../lib/domain-tools'
 import { createWebhookClient, WEBHOOK_EVENTS } from '../../lib/paubox-webhooks'
+import { createBroadcastsClient } from '../../lib/paubox-broadcasts'
+import { registerCostTools } from '../../lib/cost-confirmation'
 
 type RequestCredentials = {
   apiKey?: string
@@ -1951,6 +1953,16 @@ const mcpHandler = createMcpHandler(
         }
       }
     )
+
+    // get_cost / confirm_cost / send_broadcast (src/cost-confirmation.ts). The
+    // hosted server is stateless, so clients never get the confirmation
+    // dialog here and the confirm_cost_id token flow always applies.
+    registerCostTools(server, {
+      apiKey: () => resolveCredentials().apiKey,
+      missingKeyText: MISSING_MARKETING_API_KEY_ERROR,
+      getAudience: (id) => createBroadcastsClient({ apiKey: resolveCredentials().apiKey }).getAudience(id),
+      sendBroadcast: (id, opts) => createBroadcastsClient({ apiKey: resolveCredentials().apiKey }).send(id, opts),
+    })
   },
   {},
   { basePath: "", disableSse: true }

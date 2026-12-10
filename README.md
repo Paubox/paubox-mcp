@@ -270,9 +270,10 @@ credential as the email tools — no extra scope is needed, but the account must
 have Email Marketing provisioned. Run `validate_marketing_access` first if
 another marketing tool reports that no marketing customer was found.
 
-This tranche is read-only plus safe subscriber and list writes. Campaign
-sending and bulk deletion are deliberately not exposed; they need their own
-confirmation model first.
+These legacy Marketing API tools are read-only plus safe subscriber and list
+writes. Legacy campaign sending and bulk deletion are deliberately not
+exposed. Marketing sends go through the Email API's broadcasts instead, behind
+cost confirmation (see [Cost confirmation](#cost-confirmation)).
 
 **Access and subscribers**
 
@@ -301,6 +302,36 @@ confirmation model first.
 **Example Usage:**
 \`\`\`
 Which campaign send last month had the worst click rate, and who clicked the pricing link?
+\`\`\`
+
+### Cost confirmation
+
+Actions that cost money or reach a large audience need the person's approval
+first, using the same pattern as Supabase's MCP server
+(`get_cost` → `confirm_cost` → action with `confirm_cost_id`).
+
+- `get_cost`: Price an action. `type: "broadcast_send"` returns how many contacts a broadcast will email (with segment, topic and exclusions). `type: "email_api_plan"` returns the published price of an Email API plan (`free`, `pro`, `custom`; annual or monthly billing). Read-only
+- `confirm_cost`: Record that the person approved a `broadcast_send` quote and return a `confirm_cost_id`. The recipient count is re-checked live and refused if the audience grew past what was approved. Plan changes can't be confirmed yet because there is no plan-change API; the agent sends the person to the dashboard
+- `send_broadcast`: Send or schedule a draft broadcast (Email API `POST /broadcasts/{id}/send`). Destructive: Claude always asks first
+
+How approval works:
+
+1. **Confirmation dialog.** On a stateful connection (stdio) with a client that supports MCP elicitation, `send_broadcast` shows the person a form with the quote and sends only on an explicit yes. The model can't answer the form for them. Set `PAUBOX_MCP_SKIP_ELICITATION=true` to turn the dialog off.
+2. **Token flow.** Everywhere else, including the hosted server (which builds a fresh, stateless server per request, so a form reply can't reach it), the agent quotes the cost in chat, calls `confirm_cost` after the person agrees, and passes `confirm_cost_id` to `send_broadcast`.
+
+A `confirm_cost_id` is an HMAC-signed token bound to the API key (hashed), the
+action type, its exact parameters (`broadcast_id`, `scheduled_at`) and the
+approved recipient count, and it expires after 10 minutes. No server state is
+needed. The approved count is sent as `expected_recipients_count`, so Paubox
+itself refuses the send (409) if the audience is more than 5% larger. Tokens
+carry ids and counts only, never message content, addresses or the key.
+
+Published prices live in `src/cost-confirmation.ts` (`EMAIL_API_PLANS`,
+`PRICING_AS_OF`). Update them when the pricing page changes.
+
+**Example Usage:**
+\`\`\`
+Send the March newsletter broadcast to the Newsletter segment tomorrow at 9am Pacific.
 \`\`\`
 
 ## Keeping the tool list honest
@@ -347,6 +378,8 @@ cp .env.example .env.local
 | `PAUBOX_API_BASE_URL` | No | Paubox API base. Defaults to `https://api.paubox.com`. See [Pointing at Another Paubox Environment](#pointing-at-another-paubox-environment). |
 | `PAUBOX_SIGN_IN_APPROVAL_URL` | No | The approval page on next.paubox.com (`https://next.paubox.com/mcp/approval` in production). When this and `PAUBOX_IAM_URL` are both set, the authorize page offers **Sign In with Paubox** above the API key form; otherwise it shows only the key form. |
 | `PAUBOX_IAM_URL` | No | IAM base URL, where the sign-in code is redeemed for a new API key. Needs AWS credentials in the Paubox AWS account (the ECS task role in production). |
+| `PAUBOX_CONFIRMATION_SECRET` | No | Signs `confirm_cost_id` tokens. Falls back to `JWT_SECRET`. Must be the same on every instance. |
+| `PAUBOX_MCP_SKIP_ELICITATION` | No | `true` turns off the cost confirmation dialog, so `send_broadcast` always needs a `confirm_cost_id`. |
 | `PAUBOX_API_KEY` | No | Local-dev fallback. Honored only when `NODE_ENV !== 'production'` and no OAuth token or `x-paubox-*` headers are present. Deliberately ignored in production to prevent cross-user credential bleed. |
 
 ### Testing

@@ -94,6 +94,12 @@ export const TOOL_ANNOTATIONS: Record<string, ToolAnnotations> = {
   get_campaign_analytics: read("Get campaign analytics"),
   get_marketing_bulk_job: read("Get marketing bulk job status"),
 
+  // Cost confirmation (src/cost-confirmation.ts). confirm_cost only records
+  // an approval and returns a token; send_broadcast is the action.
+  get_cost: read("Get cost of an action"),
+  confirm_cost: write("Confirm cost", { destructive: false, idempotent: true }),
+  send_broadcast: write("Send marketing broadcast", { destructive: true, openWorld: true }),
+
   // Sending domains
   list_sending_domains: read("List sending domains"),
   add_sending_domain: write("Add sending domain", { destructive: false, idempotent: true }),
