@@ -3,6 +3,7 @@ import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js"
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js"
 import { z } from "zod"
 import { validateFormId } from "./validate-form-id.js"
+import { applyFormBuilderDefaults, FORM_JSON_DESCRIPTION } from "./form-json.js"
 import { normalizeAttachments, chooseHtmlBody, type EmailAttachment } from "./email-body.js"
 import { CLIENT_VERSION, instrumentToolRegistration, pauboxFetch } from "./client-identity.js"
 import { registerAnnotatedTools } from "./tool-annotations.js"
@@ -584,10 +585,10 @@ function normalizeFormJson(value: unknown): Record<string, unknown> {
   }
   if (typeof result !== "object" || result === null || Array.isArray(result)) {
     throw new Error(
-      'formJson must be a JSON object (e.g. {"fields": [...]}), not a string, array, or primitive.'
+      'formJson must be a JSON object (e.g. {"body": [...]}), not a string, array, or primitive.'
     )
   }
-  return result as Record<string, unknown>
+  return applyFormBuilderDefaults(result as Record<string, unknown>)
 }
 
 async function formsRequest(
@@ -861,7 +862,7 @@ server.tool(
     formJson: z
       .union([z.record(z.string(), z.unknown()), z.string()])
       .describe(
-        "Form field schema as a JSON object (form_json). Pass the object itself; a JSON-encoded string will be parsed."
+        FORM_JSON_DESCRIPTION
       ),
     customerId: z.number().int().describe("Customer ID that will own the form"),
     description: z.string().optional(),
@@ -958,7 +959,7 @@ server.tool(
       .union([z.record(z.string(), z.unknown()), z.string()])
       .optional()
       .describe(
-        "Replacement form field schema as a JSON object (form_json). Pass the object itself; a JSON-encoded string will be parsed."
+        FORM_JSON_DESCRIPTION
       ),
     vanityUrl: z.string().optional(),
     recipient: z

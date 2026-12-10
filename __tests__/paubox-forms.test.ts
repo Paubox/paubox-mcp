@@ -273,7 +273,7 @@ describe('normalizeFormJson', () => {
 
   it('throws on an array', () => {
     expect(() => normalizeFormJson([{ type: 'text' }])).toThrow(
-      'formJson must be a JSON object (e.g. {"fields": [...]}), not a string, array, or primitive.',
+      'formJson must be a JSON object (e.g. {"body": [...]}), not a string, array, or primitive.',
     )
   })
 

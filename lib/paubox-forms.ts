@@ -1,4 +1,5 @@
 import axios, { AxiosRequestConfig } from 'axios'
+import { applyFormBuilderDefaults } from './form-json'
 import { PAUBOX_API_BASE_URL } from './paubox-api'
 
 // All Forms API requests are served under /v1/forms; the bare /forms prefix
@@ -172,10 +173,10 @@ export function normalizeFormJson(value: unknown): Record<string, unknown> {
   }
   if (typeof result !== 'object' || result === null || Array.isArray(result)) {
     throw new Error(
-      'formJson must be a JSON object (e.g. {"fields": [...]}), not a string, array, or primitive.',
+      'formJson must be a JSON object (e.g. {"body": [...]}), not a string, array, or primitive.',
     )
   }
-  return result as Record<string, unknown>
+  return applyFormBuilderDefaults(result as Record<string, unknown>)
 }
 
 // Shared error mapping for the authenticated forms endpoints. The backend
