@@ -6,6 +6,14 @@ This changelog tracks the **`@paubox/mcp` npm package** — the stdio server tha
 AI clients spawn locally. The hosted server at `https://mcp.paubox.com/mcp` is
 deployed independently from `main` and is not versioned here.
 
+## [2.6.1](https://github.com/Paubox/paubox-mcp/compare/v2.6.0...v2.6.1) (2026-12-10)
+
+
+### Bug Fixes
+
+* accept subscription list UUIDs in subscriber tools ([#113](https://github.com/Paubox/paubox-mcp/issues/113)) ([2f2141f](https://github.com/Paubox/paubox-mcp/commit/2f2141ff13979b09d1568299e73210fbf5a41470))
+* fill form builder defaults in create_form and update_form ([#114](https://github.com/Paubox/paubox-mcp/issues/114)) ([f681d54](https://github.com/Paubox/paubox-mcp/commit/f681d5411b7b55e37aca597a0bfe418831f0e4a3))
+
 ## [2.6.0](https://github.com/Paubox/paubox-mcp/compare/v2.5.0...v2.6.0) (2026-12-10)
 
 
