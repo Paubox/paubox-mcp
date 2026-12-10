@@ -222,6 +222,26 @@ describe('handleFeedbackRequest', () => {
     ).toBe(413)
   })
 
+  it('stops reading a chunked body without Content-Length at the cap', async () => {
+    const chunk = new TextEncoder().encode('x'.repeat(4096))
+    let pulled = 0
+    const body = new ReadableStream<Uint8Array>({
+      pull(controller) {
+        pulled++
+        controller.enqueue(chunk)
+      },
+    })
+    const req = new Request('http://localhost/api/feedback', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'x-forwarded-for': '203.0.113.8' },
+      body,
+      duplex: 'half',
+    } as RequestInit)
+    expect(req.headers.get('content-length')).toBeNull()
+    expect((await handleFeedbackRequest(req)).status).toBe(413)
+    expect(pulled).toBeLessThan(10)
+  })
+
   it('does not let HTTP callers claim the hosted source', async () => {
     const res = await handleFeedbackRequest(feedbackRequest({ ...valid, source: 'mcp-hosted' }))
     expect(res.status).toBe(400)
