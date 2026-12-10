@@ -6,6 +6,13 @@ This changelog tracks the **`@paubox/mcp` npm package** — the stdio server tha
 AI clients spawn locally. The hosted server at `https://mcp.paubox.com/mcp` is
 deployed independently from `main` and is not versioned here.
 
+## [2.5.0](https://github.com/Paubox/paubox-mcp/compare/v2.4.0...v2.5.0) (2026-12-10)
+
+
+### Features
+
+* add submit_feedback tool and /api/feedback endpoint ([#96](https://github.com/Paubox/paubox-mcp/issues/96)) ([5e24d16](https://github.com/Paubox/paubox-mcp/commit/5e24d16116128018d3d31e740950ac82a55ef743))
+
 ## [2.4.0](https://github.com/Paubox/paubox-mcp/compare/v2.3.0...v2.4.0) (2026-12-10)
 
 
