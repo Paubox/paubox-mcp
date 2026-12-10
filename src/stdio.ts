@@ -7,6 +7,7 @@ import { normalizeAttachments, chooseHtmlBody, type EmailAttachment } from "./em
 import { instrumentToolRegistration, pauboxFetch } from "./client-identity.js"
 import { registerAnnotatedTools } from "./tool-annotations.js"
 import { DOMAIN_TOOL_DESCRIPTIONS } from "./domain-tools.js"
+import { registerCostTools } from "./cost-confirmation.js"
 
 const apiKey = process.env.PAUBOX_API_KEY
 
@@ -2914,6 +2915,57 @@ server.tool(
     }
   }
 )
+
+// ---------------------------------------------------------------------------
+// Cost confirmation: get_cost / confirm_cost / send_broadcast (cost-confirmation.ts).
+// stdio is a stateful connection, so clients that support elicitation get a
+// confirmation dialog; others use the confirm_cost_id token flow.
+// ---------------------------------------------------------------------------
+
+// Broadcast endpoints use the marketing error envelope {statusCode, name,
+// message}, so they don't go through emailRequest.
+async function broadcastRequest(path: string, init: { method?: string; body?: unknown } = {}): Promise<unknown> {
+  const response = await paubox(`${EMAIL_API_BASE_URL}${path}`, {
+    method: init.method ?? "GET",
+    headers: { Authorization: `Bearer ${apiKey!.trim()}`, "Content-Type": "application/json" },
+    body: init.body !== undefined ? JSON.stringify(init.body) : undefined,
+    signal: AbortSignal.timeout(FETCH_TIMEOUT_MS),
+  })
+  const raw = await response.text().catch(() => "")
+  let payload: unknown
+  try {
+    payload = raw ? JSON.parse(raw) : undefined
+  } catch {
+    payload = undefined
+  }
+  if (!response.ok) {
+    const record = (typeof payload === "object" && payload !== null ? payload : {}) as Record<string, unknown>
+    const code = typeof record.name === "string" ? `, ${record.name}` : ""
+    const message = typeof record.message === "string" ? `: ${record.message}` : raw ? `: ${raw.slice(0, 300)}` : ""
+    const hint =
+      response.status === 409
+        ? " If the audience grew since it was approved, quote the cost again with get_cost and reconfirm."
+        : ""
+    throw new Error(`Paubox Email API error (HTTP ${response.status}${code})${message}.${hint}`)
+  }
+  return payload ?? {}
+}
+
+registerCostTools(server, {
+  apiKey: () => apiKey!.trim(),
+  missingKeyText: "❌ PAUBOX_API_KEY is not set.",
+  getAudience: (id) => broadcastRequest(`/broadcasts/${encodeURIComponent(id)}/audience`),
+  sendBroadcast: (id, opts) =>
+    broadcastRequest(`/broadcasts/${encodeURIComponent(id)}/send`, {
+      method: "POST",
+      body: {
+        ...(opts.scheduledAt ? { scheduled_at: opts.scheduledAt } : {}),
+        ...(typeof opts.expectedRecipientsCount === "number"
+          ? { expected_recipients_count: opts.expectedRecipientsCount }
+          : {}),
+      },
+    }),
+})
 
 async function main() {
   const transport = new StdioServerTransport()
