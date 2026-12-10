@@ -54,5 +54,8 @@
   "get_webhook_endpoint",
   "update_webhook_endpoint",
   "delete_webhook_endpoint",
+  "pull_project_config",
+  "plan_project_config",
+  "apply_project_config",
   "submit_feedback"
 ]

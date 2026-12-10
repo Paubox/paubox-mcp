@@ -16,6 +16,7 @@ import {
   validateFeedback,
 } from "./feedback.js"
 import { DOMAIN_TOOL_DESCRIPTIONS } from "./domain-tools.js"
+import { createProjectApi, registerProjectTools } from "./project-config.js"
 
 const apiKey = process.env.PAUBOX_API_KEY
 
@@ -2923,6 +2924,16 @@ server.tool(
     }
   }
 )
+
+// paubox.toml: the account as code (shared with the hosted server and with
+// paubox-cli's `paubox config pull|diff|push`). env(VAR) mailbox passwords
+// resolve from this process's environment.
+registerProjectTools(server, {
+  getApi: () =>
+    createProjectApi({ apiKey: apiKey!, baseUrl: "https://api.paubox.com", fetch: paubox, timeoutMs: FETCH_TIMEOUT_MS }),
+  missingKeyText: "PAUBOX_API_KEY is not set.",
+  env: process.env,
+})
 
 server.tool(
   "submit_feedback",

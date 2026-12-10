@@ -242,6 +242,23 @@ These tools manage the domains the account sends email from, the same domains as
 Add mail.clinic.com as a sending domain and tell me which DNS records to publish
 \`\`\`
 
+### Account as code: paubox.toml
+
+These tools read and write the account's setup as `paubox.toml`, the same file `paubox config pull` / `diff` / `push` use in the [Paubox CLI](https://github.com/Paubox/paubox-cli). Agents work better editing a file in the repository than clicking through a dashboard, and every change becomes a reviewable diff. The file covers sending domains (with the DNS records Paubox expects), webhooks, receiving domains and mailboxes, dynamic templates and forms. A server can't reach your disk, so the tools take and return `files`: a map of path → content holding `paubox.toml` plus a `.hbs` file per template and a `.json` file per form definition.
+
+- `pull_project_config`: The account as `files`, ready to write to the repository. Pass `current_toml` to refresh an existing file: the refresh keeps the sections it manages, the file paths it chose and its local-only settings. Read-only
+- `plan_project_config`: What applying `files` would change: `changes`, `unmanaged` (on the account, not in the file; kept unless `prune`), `warnings`, `errors` (problems that block an apply), and a `plan_id`. Changes nothing. Read-only
+- `apply_project_config`: Apply the plan. Takes the same `files` and `prune` plus the `plan_id`; if the files **or the account** changed since the plan, nothing is applied and the new plan comes back for review. A new webhook's signing secret appears once in the result. If a change fails, the result lists what was already applied. Always asks first
+
+Templates are matched by `id`, because an account can hold several templates with the same name; leave `id` out for a new one. Listing forms needs a key with the `forms` scope or full access; with a plain Email API key, `forms` comes back under `skipped`.
+
+The rules: a section left out of `paubox.toml` is not managed at all; nothing is deleted unless `prune` is true (forms are archived, not deleted); and anything an apply can tell in advance would fail part-way blocks it whole. Mailbox passwords are `env(VAR_NAME)` and never literal. The stdio package reads them from its own environment; the hosted server can't see yours, so a new mailbox with a password is a plan error that points at `create_receiving_mailbox`.
+
+**Example Usage:**
+\`\`\`
+Pull our Paubox config into paubox.toml, turn off the staging webhook, and show me the plan before applying it
+\`\`\`
+
 ### Paubox Forms management
 
 The following tools manage forms and their submissions. Unlike `get_form` and `submit_form` (which remain credential-free), they require a **scoped Paubox API key** carrying the `forms` scope, sent as a Bearer token. This reuses the existing `apiKey` credential — via OAuth, the `x-paubox-api-key` header, or the `PAUBOX_API_KEY` env var on stdio. Scoped API keys are managed in the Paubox admin dashboard.

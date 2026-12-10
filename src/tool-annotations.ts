@@ -121,6 +121,12 @@ export const TOOL_ANNOTATIONS: Record<string, ToolAnnotations> = {
   update_webhook_endpoint: write("Update webhook endpoint", { destructive: true, idempotent: true, openWorld: true }),
   delete_webhook_endpoint: write("Delete webhook endpoint", { destructive: true, idempotent: true }),
 
+  // paubox.toml (account as code)
+  pull_project_config: read("Pull account config as paubox.toml"),
+  plan_project_config: read("Plan paubox.toml changes"),
+  // Can delete and overwrite (with prune, and on update), so always asks.
+  apply_project_config: write("Apply paubox.toml to the account", { destructive: true, openWorld: true }),
+
   // Feedback
   submit_feedback: write("Send feedback to Paubox", { destructive: false, openWorld: true }),
 }
