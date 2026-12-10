@@ -24,6 +24,10 @@ export interface SendEmailOptions {
   forceSecureNotification?: boolean
   /** Already validated via normalizeAttachments(); passed through as-is. */
   attachments?: EmailAttachment[]
+  /** The caller's own id for the recipient record; returned by check_email_status. */
+  externalId?: string
+  /** Sent as the Idempotency-Key header: a repeat with the same key never sends twice. */
+  idempotencyKey?: string
 }
 
 export interface SendEmailResponse {
@@ -69,12 +73,15 @@ function extractErrorDetail(body: unknown): string {
   if (body && typeof body === 'object') {
     const record = body as Record<string, unknown>
     if (Array.isArray(record.errors)) {
+      // `details` carries the reason (e.g. a reused Idempotency-Key); `title`
+      // alone is just the status text.
       const messages = record.errors
-        .map((e) =>
-          e && typeof e === 'object' && typeof (e as Record<string, unknown>).title === 'string'
-            ? (e as Record<string, unknown>).title
-            : null,
-        )
+        .map((e) => {
+          if (!e || typeof e !== 'object') return null
+          const parts = [(e as Record<string, unknown>).title, (e as Record<string, unknown>).details]
+            .filter((v): v is string => typeof v === 'string' && v.length > 0)
+          return parts.length > 0 ? parts.join(' - ') : null
+        })
         .filter((m): m is string => typeof m === 'string')
       if (messages.length > 0) return messages.join('; ')
     }
@@ -150,10 +157,20 @@ export async function sendEmail(
         attachments: options.attachments ?? [],
         allowNonTLS: false,
         forceSecureNotification: options.forceSecureNotification ?? false,
+        ...(options.externalId ? { externalId: options.externalId } : {}),
       },
     },
   }
-  return (await request(apiKey, { method: 'post', url: '/messages', data: body }, http)) as SendEmailResponse
+  return (await request(
+    apiKey,
+    {
+      method: 'post',
+      url: '/messages',
+      data: body,
+      ...(options.idempotencyKey ? { headers: { 'Idempotency-Key': options.idempotencyKey } } : {}),
+    },
+    http,
+  )) as SendEmailResponse
 }
 
 export async function scheduleEmail(

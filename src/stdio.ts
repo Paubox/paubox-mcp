@@ -41,6 +41,8 @@ interface SendMessageOptions {
   bcc?: string[]
   forceSecureNotification?: boolean
   attachments?: EmailAttachment[]
+  externalId?: string
+  idempotencyKey?: string
 }
 
 interface EmailApiResponse {
@@ -51,13 +53,14 @@ interface EmailApiResponse {
 
 async function emailRequest(
   path: string,
-  options: { method?: string; body?: unknown } = {}
+  options: { method?: string; body?: unknown; headers?: Record<string, string> } = {}
 ): Promise<EmailApiResponse> {
   const response = await paubox(`${EMAIL_API_BASE_URL}${path}`, {
     method: options.method ?? "GET",
     headers: {
       Authorization: `Bearer ${apiKey!.trim()}`,
       "Content-Type": "application/json",
+      ...(options.headers ?? {}),
     },
     body: options.body !== undefined ? JSON.stringify(options.body) : undefined,
     signal: AbortSignal.timeout(FETCH_TIMEOUT_MS),
@@ -122,6 +125,7 @@ function extractEmailErrorDetail(payload: unknown): string | undefined {
 async function sendMessage(options: SendMessageOptions): Promise<EmailApiResponse> {
   return emailRequest("/messages", {
     method: "POST",
+    ...(options.idempotencyKey ? { headers: { "Idempotency-Key": options.idempotencyKey } } : {}),
     body: {
       data: {
         message: {
@@ -140,6 +144,7 @@ async function sendMessage(options: SendMessageOptions): Promise<EmailApiRespons
           attachments: options.attachments ?? [],
           allowNonTLS: false,
           forceSecureNotification: options.forceSecureNotification ?? false,
+          ...(options.externalId ? { externalId: options.externalId } : {}),
         },
       },
     },
@@ -255,6 +260,8 @@ server.tool(
       )
       .optional()
       .describe("Optional file attachments (base64-encoded; 25 MB total limit)"),
+    idempotencyKey: z.string().min(1).max(255).regex(/^[\x21-\x7e]+$/, "Must be printable ASCII with no spaces").optional().describe("Optional key that makes this send safe to retry. Derive it from the task, e.g. \"results-<recordId>\" or \"<workflowId>-<contactId>-<step>\", and pass the same key if you retry this call after an error or timeout: Paubox then returns the original Source Tracking ID instead of sending a second email. Use a new key for each new message; reusing a key with different content is rejected. 1-255 printable ASCII characters, no spaces."),
+    externalId: z.string().min(1).max(255).optional().describe("Optional ID of the recipient's record in your own system, e.g. a CRM contact ID such as \"ghl:contact:551\". Returned by check_email_status. Must not contain PHI: no names, MRNs or dates of birth."),
   },
   async ({
     from,
@@ -266,6 +273,8 @@ server.tool(
     bcc,
     forceSecureNotification,
     attachments,
+    idempotencyKey,
+    externalId,
   }: {
     from: string
     to: string[]
@@ -276,8 +285,12 @@ server.tool(
     bcc?: string[]
     forceSecureNotification?: boolean
     attachments?: EmailAttachment[]
+    idempotencyKey?: string
+    externalId?: string
   }) => {
     try {
+      const key = idempotencyKey?.trim() || undefined
+      const external = externalId?.trim() || undefined
       const response = await sendMessage({
         from,
         to,
@@ -288,13 +301,17 @@ server.tool(
         htmlContent: chooseHtmlBody(message, html),
         attachments: normalizeAttachments(attachments),
         forceSecureNotification,
+        idempotencyKey: key,
+        externalId: external,
       })
 
+      const keyed = key ? `\nIdempotency Key: ${key} (retrying with this key will not send twice)` : ""
+      const tagged = external ? `\nExternal ID: ${external}` : ""
       return {
         content: [
           {
             type: "text" as const,
-            text: `Email sent\n\nFrom: ${from}\nTo: ${to.join(", ")}\nSubject: ${subject}\nSource Tracking ID: ${response.sourceTrackingId}\n\nSave the Source Tracking ID to check delivery status later.`,
+            text: `Email sent\n\nFrom: ${from}\nTo: ${to.join(", ")}\nSubject: ${subject}\nSource Tracking ID: ${response.sourceTrackingId}${keyed}${tagged}\n\nSave the Source Tracking ID to check delivery status later.`,
           },
         ],
       }
