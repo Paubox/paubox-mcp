@@ -4,7 +4,7 @@ import { createMcpHandler } from "mcp-handler"
 import axios from 'axios'
 import * as Sentry from '@sentry/nextjs'
 import { registerAnnotatedTools } from '../../lib/tool-annotations'
-import { CLIENT_VERSION, installAxiosIdentity, instrumentToolRegistration, reportToolFailure } from '../../lib/client-identity'
+import { CLIENT_VERSION, installAxiosIdentity, instrumentToolRegistration, pauboxFetch, reportToolFailure } from '../../lib/client-identity'
 import { verifyAccessToken } from '../../lib/oauth-jwt'
 import { getPublicOrigin } from '../../lib/origin'
 import { checkPauboxCredentials } from '../../lib/paubox-credentials'
@@ -26,6 +26,8 @@ import {
 import { createReceivingClient } from '../../lib/paubox-receiving'
 import { createDomainsClient } from '../../lib/paubox-domains'
 import { DOMAIN_TOOL_DESCRIPTIONS } from '../../lib/domain-tools'
+import { createProjectApi, registerProjectTools } from '../../lib/project-config'
+import { PAUBOX_API_BASE_URL } from '../../lib/paubox-api'
 import { createWebhookClient, WEBHOOK_EVENTS } from '../../lib/paubox-webhooks'
 import {
   FEEDBACK_CATEGORIES,
@@ -1978,6 +1980,19 @@ const mcpHandler = createMcpHandler(
         }
       }
     )
+    // paubox.toml: the account as code, shared with the stdio build. The
+    // hosted server can't see the caller's environment, so no env: a new
+    // mailbox's env(VAR) password is a plan error pointing at
+    // create_receiving_mailbox instead.
+    registerProjectTools(server, {
+      getApi: () => {
+        const { apiKey } = resolveCredentials()
+        return apiKey
+          ? createProjectApi({ apiKey, baseUrl: PAUBOX_API_BASE_URL, fetch: (url, init) => pauboxFetch('http', url, init) })
+          : null
+      },
+      missingKeyText: MISSING_CREDENTIALS_ERROR,
+    })
     server.tool(
       "submit_feedback",
       SUBMIT_FEEDBACK_DESCRIPTION,
