@@ -20,69 +20,29 @@ This MCP server enables AI assistants to send secure, HIPAA-compliant emails thr
 
 ## For Paubox Customers
 
-You don't host or clone anything to use Paubox MCP — Paubox runs the server at `https://mcp.paubox.com/mcp`. Add it as a connector in your AI client and enter your Paubox API key in the connector configuration form when prompted. See [Connecting to AI Assistants](#connecting-to-ai-assistants) below for client-specific setup.
+You don't host or clone anything to use Paubox MCP — Paubox runs the server at `https://mcp.paubox.com/mcp`. Add it as a connector in your AI client, then click **Sign In with Paubox** and approve the connection in your Paubox account. Paubox creates an API key for that connection, so you don't need to copy one. You can also paste an existing API key instead. See [Connecting to AI Assistants](#connecting-to-ai-assistants) below for client-specific setup.
 
 The rest of this README covers self-hosting and local development.
 
-## Proxy Configuration (Development/Testing)
+## Pointing at Another Paubox Environment
 
-For development or testing purposes, you can configure the MCP server to proxy requests to a custom endpoint instead of the official Paubox API.
-
-### Manual Setup
-
-To enable the proxy, you need to manually import the proxy module in your application. Add this import to your main application file or where you initialize your server:
-
-```typescript
-// Import this in your main app file to enable proxy functionality
-import './lib/paubox-proxy'
-```
-
-### Environment Variables
-
-Set these environment variables to enable proxy functionality:
+The hosted server calls `https://api.paubox.com` by default. Set `PAUBOX_API_BASE_URL` to use another environment; every client (email, forms, marketing, webhooks, and the key check on the authorize page) builds its URL from it.
 
 ```bash
-# Enable proxy mode
-PAUBOX_PROXY_ENABLED=true
+# Local development against a mock or local gateway
+PAUBOX_API_BASE_URL=http://localhost:8080
 
-# Custom base URL for proxying requests
-PAUBOX_CUSTOM_BASE_URL=https://your-custom-endpoint.com
+# Staging
+PAUBOX_API_BASE_URL=https://api.staging.paubox.net
+
+# pauboxlab staging: the Email API is served under /emailapi, and forms,
+# marketing and webhooks are not deployed there yet
+PAUBOX_API_BASE_URL=https://api.stg.pauboxlab.com/emailapi
 ```
 
-### How It Works
+Staging resolves to a private address, so it is reachable only from the Paubox network or VPN. Its certificate is issued by Paubox's internal certificate authority, which Node does not trust by default: point `NODE_EXTRA_CA_CERTS` at that CA's PEM file. Keys only work in the environment that issued them, so use a key created in that environment's dashboard.
 
-The proxy system uses axios interceptors to automatically redirect all Paubox API requests from:
-- `https://api.paubox.com/v1/email/`
-
-To your custom endpoint:
-- `https://your-custom-endpoint.com/v1/email/`
-
-The proxy replaces the original API domain (`https://api.paubox.com`) with your custom base URL while preserving the API path structure.
-
-### Use Cases
-
-- **Testing**: Point to a mock API server for testing
-- **Development**: Use a local development server
-- **Custom Deployment**: Route through your own proxy server
-- **Staging**: Use a staging environment
-
-### Example Configuration
-
-```bash
-# For local development
-PAUBOX_PROXY_ENABLED=true
-PAUBOX_CUSTOM_BASE_URL=http://localhost:8080
-
-# For staging environment
-PAUBOX_PROXY_ENABLED=true
-PAUBOX_CUSTOM_BASE_URL=https://staging-api.paubox.com
-```
-
-### Implementation Details
-
-The proxy is implemented in `lib/paubox-proxy.ts` and only initializes when the `PAUBOX_PROXY_ENABLED` environment variable is set to `true`. It intercepts all HTTP requests made by the email API client (`lib/paubox-email.ts`) and modifies the base URL accordingly.
-
-**Note**: The proxy is not automatically loaded by the MCP server to avoid test interference. You must manually import it if you want to use proxy functionality.
+The stdio package (`npx @paubox/mcp`) always calls production.
 
 ## Styling & Components
 
@@ -115,16 +75,31 @@ Available Paubox components include:
 The API key is set on the connection, never passed in a tool call, so it doesn't travel through the AI model's context. There are two ways to provide it on the hosted server, in resolution priority order:
 
 - **Custom connector headers** (highest priority): Set `x-paubox-api-key` as a custom request header on the connector. Some MCP clients expose this in Advanced Settings when adding a custom connector.
-- **OAuth (recommended for Claude.ai and Claude Desktop)**: Add the connector URL and a "Configure Paubox" form appears automatically. Enter your API key once — the client stores a short-lived encrypted Bearer token and sends it on every future request. The key is validated against the Paubox API at the moment you submit the form, so typos or expired keys are caught immediately.
+- **OAuth (recommended)**: Add the connector URL and a "Configure Paubox" page opens. Click **Sign In with Paubox** to approve the connection in your Paubox account, or paste an existing key under **Or use an API key**. Either way, the client stores a short-lived encrypted Bearer token and sends it on every future request. A pasted key is checked against the Paubox API when you submit the form, so typos or expired keys are caught immediately.
+
+#### Sign In with Paubox
+
+1. On the "Configure Paubox" page (`https://mcp.paubox.com/oauth/authorize`), click **Sign In with Paubox**. Sign in to Paubox if you aren't already.
+2. On the approval page (`https://next.paubox.com/mcp/approval`), choose what the connection can do:
+   - **Account**: shown only if you have more than one account
+   - **Scopes**: any of Email API, Marketing and Forms. Full access is never granted.
+   - **Domain**: **All Domains** or one sending domain
+3. Click **Approve**, or **Cancel** to stop without connecting.
+
+Only an admin of the account can approve. Other users are told to ask an admin.
+
+Each approval creates a new API key named like "Claude (MCP), connected Dec 9, 2026 by Pat Lee". You can see and delete it in [Settings › API Keys](https://next.paubox.com/settings/api_keys); deleting it revokes that connection's access. Reconnecting creates another key and doesn't replace the old one, so delete keys you no longer use.
+
+Sign-in works with claude.ai, Claude Desktop, ChatGPT, Cursor and Claude Code when it connects to the hosted server (`claude mcp add --transport http paubox https://mcp.paubox.com/mcp`).
 
 #### Claude.ai — Claude Connectors (recommended)
 
-1. Go to [claude.ai](https://claude.ai) and open **Settings → Integrations**
-2. Click **Add connector** and enter URL `https://mcp.paubox.com/mcp`
-3. A "Configure Paubox" form opens — enter your API key
-4. Click **Save**
+1. Go to [claude.ai](https://claude.ai) and open **Settings → Connectors**
+2. Click **Add custom connector**, name it Paubox, enter URL `https://mcp.paubox.com/mcp` and click **Add**
+3. Click **Connect** on the new connector. A "Configure Paubox" page opens.
+4. Click **Sign In with Paubox** and approve the connection (see [Sign In with Paubox](#sign-in-with-paubox)). Or, under **Or use an API key**, paste your key and click **Save**.
 
-Claude stores your API key as a secure token in the system keychain and sends it automatically on every request. You never need to include credentials in your prompts.
+Claude stores the resulting token securely and sends it automatically on every request. You never need to include credentials in your prompts.
 
 #### Claude Code
 
@@ -154,7 +129,7 @@ Claude Code spawns the package locally and injects the API key as an environment
 }
 ```
 
-4. Save the file — Claude Desktop will open a browser window to the "Configure Paubox" form to collect your API key.
+4. Save the file. Claude Desktop opens a browser window to the "Configure Paubox" page, where you click **Sign In with Paubox** or paste an API key.
 
 #### Cursor (for local testing)
 
@@ -175,7 +150,7 @@ Add to `.cursor/mcp.json`:
 
 ### Tool annotations and permissions
 
-Every tool carries MCP annotations: a `title`, plus `readOnlyHint` or `destructiveHint`, `idempotentHint` and `openWorldHint`. Clients use them for permissions. In Claude, the 30 read-only tools (every `list_`, `get_`, `check_`, `export_` and `validate_` tool) can run without asking, and the 11 destructive tools always ask first. The destructive tools are every send, schedule, reschedule or cancel, every delete, and every update or archive of a live resource. The 10 additive writes (creating, copying, unarchiving, submitting a form, or sending feedback) don't overwrite anything. The full table, with the reasoning, is in [`src/tool-annotations.ts`](src/tool-annotations.ts).
+Every tool carries MCP annotations: a `title`, plus `readOnlyHint` or `destructiveHint`, `idempotentHint` and `openWorldHint`. Clients use them for permissions. In Claude, the 32 read-only tools (every `list_`, `get_`, `check_`, `export_` and `validate_` tool) can run without asking, and the 12 destructive tools always ask first. The destructive tools are every send, schedule, reschedule or cancel, every delete, and every update or archive of a live resource. The 12 additive writes (creating, adding, copying, unarchiving, submitting, asking Paubox to verify a domain, or sending feedback) don't overwrite anything. The full table, with the reasoning, is in [`src/tool-annotations.ts`](src/tool-annotations.ts).
 
 ### validate_credentials
 
@@ -202,8 +177,10 @@ Sends a secure email using your Paubox API key.
 - `bcc`: BCC recipients (array, optional)
 - `forceSecureNotification`: Force secure notification (boolean, optional)
 - `attachments`: File attachments (array, optional). Each item is `{ fileName, contentType, content }` where `content` is the base64-encoded file. 25 MB total limit across all attachments.
+- `idempotencyKey`: Makes the send safe to retry (string, optional; 1-255 printable ASCII characters, no spaces). Sent as the `Idempotency-Key` header. Calling again with the same key returns the original Source Tracking ID instead of sending a second email, so an agent that retries after a timeout can't double-send. Use a key derived from the task, such as `<workflowId>-<contactId>-<step>`; the same key with different content is rejected.
+- `externalId`: The recipient's record ID in your own system, such as a CRM contact ID (string, optional; up to 255 characters). Returned by `check_email_status`. Must not contain PHI.
 
-`schedule_email` accepts the same parameters (including `attachments`) plus an ISO 8601 `scheduledAt`.
+`schedule_email` accepts the same parameters (including `attachments`) plus an ISO 8601 `scheduledAt`. It does not take `idempotencyKey` or `externalId` yet.
 
 **Example Usage:**
 \`\`\`
@@ -248,6 +225,21 @@ Submits a response to a Paubox Form. No API credentials required.
 **Example Usage:**
 \`\`\`
 Submit form "550e8400-e29b-41d4-a716-446655440000" with first_name "Jane", last_name "Smith", and email "jane@example.com"
+\`\`\`
+
+### Sending domains
+
+These tools manage the domains the account sends email from, the same domains as Settings → Domains in the Paubox dashboard. They use the same `apiKey` as the email tools. **Adding and removing a domain need a full-access API key**; the others work with any Email API key, and a key limited to one domain only sees that domain.
+
+- `list_sending_domains`: The account's sending domains with their status: `not_started`, `pending`, `verified` or `failed`
+- `add_sending_domain`: Add a domain (`name`) and return the DNS records to publish: DKIM (Paubox generates the key; it also proves ownership), SPF, and a recommended DMARC record. Adding a domain that's already on the account returns it again with `created: false`
+- `get_sending_domain`: One domain by `id`, with each record's status. A failing record has a `failure_reason` (`record_not_found`, `value_mismatch`, `spf_missing_include`, `multiple_spf_records`) and the values Paubox found in DNS (`observed`)
+- `verify_sending_domain`: Ask Paubox to check the records. Returns at once with the domain `pending`; the check runs within about a minute, so follow up with `get_sending_domain`
+- `delete_sending_domain`: Remove a domain by `id`. Paubox stops signing its mail at once. Always asks first
+
+**Example Usage:**
+\`\`\`
+Add mail.clinic.com as a sending domain and tell me which DNS records to publish
 \`\`\`
 
 ### Paubox Forms management
@@ -372,6 +364,9 @@ cp .env.example .env.local
 | Variable | Required | Description |
 |----------|----------|-------------|
 | `JWT_SECRET` | Yes | Signing secret for OAuth tokens. Generate with: `openssl rand -base64 32` |
+| `PAUBOX_API_BASE_URL` | No | Paubox API base. Defaults to `https://api.paubox.com`. See [Pointing at Another Paubox Environment](#pointing-at-another-paubox-environment). |
+| `PAUBOX_SIGN_IN_APPROVAL_URL` | No | The approval page on next.paubox.com (`https://next.paubox.com/mcp/approval` in production). When this and `PAUBOX_IAM_URL` are both set, the authorize page offers **Sign In with Paubox** above the API key form; otherwise it shows only the key form. |
+| `PAUBOX_IAM_URL` | No | IAM base URL, where the sign-in code is redeemed for a new API key. Needs AWS credentials in the Paubox AWS account (the ECS task role in production). |
 | `PAUBOX_API_KEY` | No | Local-dev fallback. Honored only when `NODE_ENV !== 'production'` and no OAuth token or `x-paubox-*` headers are present. Deliberately ignored in production to prevent cross-user credential bleed. |
 | `PAUBOX_FEEDBACK_API_KEY` | For feedback | API key of the account that sends agent feedback emails. Without all three `PAUBOX_FEEDBACK_*` variables, `/api/feedback` and `submit_feedback` answer "unavailable" instead of dropping feedback. |
 | `PAUBOX_FEEDBACK_FROM` | For feedback | A sender address verified on that account, e.g. `agent-feedback-bot@paubox.com`. Keep it distinct from the destination |

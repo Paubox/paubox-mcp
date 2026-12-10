@@ -18,7 +18,7 @@ import { randomUUID } from "node:crypto"
 
 export const CLIENT_NAME = "paubox-mcp"
 // Kept in step with package.json by release-please; see release-please-config.json extra-files.
-export const CLIENT_VERSION = "2.1.2" // x-release-please-version
+export const CLIENT_VERSION = "2.4.0" // x-release-please-version
 export const REQUEST_ID_PREFIX = "pbmcp-"
 
 export type Transport = "http" | "stdio"
@@ -54,9 +54,11 @@ export function identityHeaders(
 }
 
 /**
- * True for Paubox-operated hosts (api.paubox.com, staging *.paubox.net, ...).
+ * True for Paubox-operated hosts (api.paubox.com, staging *.paubox.net, pauboxlab *.pauboxlab.com).
  * Identity headers are only sent there, never to third parties.
  */
+const PAUBOX_DOMAINS = ["paubox.com", "paubox.net", "pauboxlab.com"]
+
 export function isPauboxUrl(url: string | URL | undefined): boolean {
   if (!url) return false
   let host: string
@@ -65,12 +67,7 @@ export function isPauboxUrl(url: string | URL | undefined): boolean {
   } catch {
     return false
   }
-  return (
-    host === "paubox.com" ||
-    host.endsWith(".paubox.com") ||
-    host === "paubox.net" ||
-    host.endsWith(".paubox.net")
-  )
+  return PAUBOX_DOMAINS.some((domain) => host === domain || host.endsWith(`.${domain}`))
 }
 
 // ---------------------------------------------------------------------------
@@ -100,12 +97,12 @@ export function currentToolContext(): ToolContext | undefined {
   return toolContext.getStore()
 }
 
-/** The API product from a Paubox URL path: /v1/email/... -> "email". */
+/** The API product from a Paubox URL path: /v1/email/... or /emailapi/v1/email/... -> "email". */
 export function productFromUrl(url: string | URL | undefined): string {
   if (!url) return "unknown"
   try {
     const segments = new URL(url).pathname.split("/").filter(Boolean)
-    const index = segments[0] === "v1" ? 1 : 0
+    const index = segments.indexOf("v1") + 1
     const product = segments[index]?.toLowerCase() ?? "unknown"
     return /^[a-z_]{1,32}$/.test(product) ? product : "unknown"
   } catch {

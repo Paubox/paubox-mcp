@@ -3,6 +3,12 @@ import * as Sentry from '@sentry/nextjs';
 export async function register() {
   if (process.env.NEXT_RUNTIME === 'nodejs') {
     await import('./sentry.server.config');
+    // Routes load lib/ on their first request, and Next keeps serving when
+    // register() throws, so a malformed PAUBOX_API_BASE_URL must exit here.
+    await import('./lib/paubox-api').catch((err) => {
+      console.error(err);
+      process.exit(1);
+    });
   }
 
   if (process.env.NEXT_RUNTIME === 'edge') {

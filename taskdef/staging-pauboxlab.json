@@ -18,7 +18,10 @@
       ],
       "environment": [
         { "name": "PORT", "value": "3000" },
-        { "name": "NODE_ENV", "value": "production" }
+        { "name": "NODE_ENV", "value": "production" },
+        { "name": "PAUBOX_API_BASE_URL", "value": "https://api.stg.pauboxlab.com/emailapi" },
+        { "name": "PAUBOX_SIGN_IN_APPROVAL_URL", "value": "https://next.stg.pauboxlab.com/mcp/approval" },
+        { "name": "PAUBOX_IAM_URL", "value": "https://pb-iam.stg.pauboxlab.com" }
       ],
       "secrets": [
         { "name": "JWT_SECRET", "valueFrom": "arn:aws:ssm:us-west-2:195071949090:parameter/staging/pb-mcp/JWT_SECRET" }

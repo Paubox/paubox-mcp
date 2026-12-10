@@ -15,6 +15,7 @@ import {
   resolveFeedbackUrl,
   validateFeedback,
 } from "./feedback.js"
+import { DOMAIN_TOOL_DESCRIPTIONS } from "./domain-tools.js"
 
 const apiKey = process.env.PAUBOX_API_KEY
 
@@ -49,23 +50,26 @@ interface SendMessageOptions {
   bcc?: string[]
   forceSecureNotification?: boolean
   attachments?: EmailAttachment[]
+  externalId?: string
+  idempotencyKey?: string
 }
 
 interface EmailApiResponse {
   sourceTrackingId?: string
-  data?: { message_id?: string }
+  data?: unknown
   errors?: unknown
 }
 
 async function emailRequest(
   path: string,
-  options: { method?: string; body?: unknown } = {}
+  options: { method?: string; body?: unknown; headers?: Record<string, string> } = {}
 ): Promise<EmailApiResponse> {
   const response = await paubox(`${EMAIL_API_BASE_URL}${path}`, {
     method: options.method ?? "GET",
     headers: {
       Authorization: `Bearer ${apiKey!.trim()}`,
       "Content-Type": "application/json",
+      ...(options.headers ?? {}),
     },
     body: options.body !== undefined ? JSON.stringify(options.body) : undefined,
     signal: AbortSignal.timeout(FETCH_TIMEOUT_MS),
@@ -130,6 +134,7 @@ function extractEmailErrorDetail(payload: unknown): string | undefined {
 async function sendMessage(options: SendMessageOptions): Promise<EmailApiResponse> {
   return emailRequest("/messages", {
     method: "POST",
+    ...(options.idempotencyKey ? { headers: { "Idempotency-Key": options.idempotencyKey } } : {}),
     body: {
       data: {
         message: {
@@ -148,6 +153,7 @@ async function sendMessage(options: SendMessageOptions): Promise<EmailApiRespons
           attachments: options.attachments ?? [],
           allowNonTLS: false,
           forceSecureNotification: options.forceSecureNotification ?? false,
+          ...(options.externalId ? { externalId: options.externalId } : {}),
         },
       },
     },
@@ -213,7 +219,7 @@ async function cancelScheduledMessage(sourceTrackingId: string): Promise<unknown
 
 // Reported to clients in the initialize handshake. Kept in step with
 // package.json by release-please; see release-please-config.json extra-files.
-const server = new McpServer({ name: "paubox", version: "2.1.2" }) // x-release-please-version
+const server = new McpServer({ name: "paubox", version: "2.4.0" }) // x-release-please-version
 
 // Each tool call runs in a tool context: its name is sent as
 // X-Paubox-Client-Command, and a failed Paubox request's id is appended to the
@@ -263,6 +269,8 @@ server.tool(
       )
       .optional()
       .describe("Optional file attachments (base64-encoded; 25 MB total limit)"),
+    idempotencyKey: z.string().min(1).max(255).regex(/^[\x21-\x7e]+$/, "Must be printable ASCII with no spaces").optional().describe("Optional key that makes this send safe to retry. Derive it from the task, e.g. \"results-<recordId>\" or \"<workflowId>-<contactId>-<step>\", and pass the same key if you retry this call after an error or timeout: Paubox then returns the original Source Tracking ID instead of sending a second email. Use a new key for each new message; reusing a key with different content is rejected. 1-255 printable ASCII characters, no spaces."),
+    externalId: z.string().min(1).max(255).optional().describe("Optional ID of the recipient's record in your own system, e.g. a CRM contact ID such as \"ghl:contact:551\". Returned by check_email_status. Must not contain PHI: no names, MRNs or dates of birth."),
   },
   async ({
     from,
@@ -274,6 +282,8 @@ server.tool(
     bcc,
     forceSecureNotification,
     attachments,
+    idempotencyKey,
+    externalId,
   }: {
     from: string
     to: string[]
@@ -284,8 +294,12 @@ server.tool(
     bcc?: string[]
     forceSecureNotification?: boolean
     attachments?: EmailAttachment[]
+    idempotencyKey?: string
+    externalId?: string
   }) => {
     try {
+      const key = idempotencyKey?.trim() || undefined
+      const external = externalId?.trim() || undefined
       const response = await sendMessage({
         from,
         to,
@@ -296,13 +310,17 @@ server.tool(
         htmlContent: chooseHtmlBody(message, html),
         attachments: normalizeAttachments(attachments),
         forceSecureNotification,
+        idempotencyKey: key,
+        externalId: external,
       })
 
+      const keyed = key ? `\nIdempotency Key: ${key} (retrying with this key will not send twice)` : ""
+      const tagged = external ? `\nExternal ID: ${external}` : ""
       return {
         content: [
           {
             type: "text" as const,
-            text: `Email sent\n\nFrom: ${from}\nTo: ${to.join(", ")}\nSubject: ${subject}\nSource Tracking ID: ${response.sourceTrackingId}\nMessage ID: ${response.data?.message_id}\n\nSave the Source Tracking ID to check delivery status later.`,
+            text: `Email sent\n\nFrom: ${from}\nTo: ${to.join(", ")}\nSubject: ${subject}\nSource Tracking ID: ${response.sourceTrackingId}${keyed}${tagged}\n\nSave the Source Tracking ID to check delivery status later.`,
           },
         ],
       }
@@ -2130,6 +2148,167 @@ server.tool(
       return marketingJson(response)
     } catch (error) {
       return marketingFailure("get marketing bulk job", error)
+    }
+  }
+)
+
+// ---------------------------------------------------------------------------
+// Paubox sending-domain tools
+//
+// These call api.paubox.com/v1/email/domains with the same API key as the
+// email tools. Adding and removing a domain need a full-access key; the API
+// says so in its 403, which is passed through.
+// ---------------------------------------------------------------------------
+
+function domainErrorDetail(raw: string): string {
+  try {
+    const errors = (JSON.parse(raw) as { errors?: unknown }).errors
+    if (Array.isArray(errors)) {
+      const parts = errors
+        .map((entry) => {
+          if (typeof entry !== "object" || entry === null) return ""
+          const record = entry as Record<string, unknown>
+          const text = record.details ?? record.title
+          return typeof text === "string" ? text : ""
+        })
+        .filter((part) => part.length > 0)
+      if (parts.length > 0) return parts.join("; ")
+    }
+  } catch {
+    // not JSON; fall through to the raw body
+  }
+  return raw.trim().slice(0, 300)
+}
+
+async function domainsRequest(
+  path: string,
+  method = "GET",
+  body?: unknown
+): Promise<{ status: number; data: unknown }> {
+  const response = await paubox(`${EMAIL_API_BASE_URL}${path}`, {
+    method,
+    headers: {
+      Authorization: `Bearer ${apiKey!.trim()}`,
+      "Content-Type": "application/json",
+    },
+    body: body !== undefined ? JSON.stringify(body) : undefined,
+    signal: AbortSignal.timeout(FETCH_TIMEOUT_MS),
+  })
+  let raw = ""
+  try {
+    raw = await response.text()
+  } catch {
+    // ignore unreadable bodies
+  }
+  if (!response.ok) {
+    const detail = domainErrorDetail(raw)
+    if (response.status === 401) {
+      throw new Error(`Paubox rejected the API key (HTTP 401)${detail ? `: ${detail}` : ""}`)
+    }
+    if (response.status === 404) {
+      throw new Error(
+        `${detail || "Domain not found"}. Use list_sending_domains to see the domains this API key can see.`
+      )
+    }
+    throw new Error(`Paubox Email API error (HTTP ${response.status})${detail ? `: ${detail}` : ""}`)
+  }
+  let data: unknown = {}
+  try {
+    data = raw ? JSON.parse(raw) : {}
+  } catch {
+    data = raw
+  }
+  return { status: response.status, data }
+}
+
+function domainPath(id: string): string {
+  return `/domains/${encodeURIComponent(id)}`
+}
+
+function domainsJson(payload: unknown) {
+  return { content: [{ type: "text" as const, text: JSON.stringify(payload, null, 2) }] }
+}
+
+function domainsFailure(action: string, error: unknown) {
+  return { content: [{ type: "text" as const, text: `Failed to ${action}: ${errorText(error)}` }] }
+}
+
+server.tool(
+  "list_sending_domains",
+  DOMAIN_TOOL_DESCRIPTIONS.list_sending_domains,
+  {},
+  async () => {
+    try {
+      return domainsJson((await domainsRequest("/domains")).data)
+    } catch (error) {
+      return domainsFailure("list sending domains", error)
+    }
+  }
+)
+
+server.tool(
+  "add_sending_domain",
+  DOMAIN_TOOL_DESCRIPTIONS.add_sending_domain,
+  {
+    name: z.string().trim().min(1, "Domain name is required").describe("The domain or subdomain to send from, e.g. mail.example.com"),
+  },
+  async ({ name }: { name: string }) => {
+    try {
+      const { status, data } = await domainsRequest("/domains", "POST", { name })
+      const domain = (data as { data?: unknown })?.data ?? data
+      return domainsJson({ created: status === 201, domain })
+    } catch (error) {
+      return domainsFailure("add sending domain", error)
+    }
+  }
+)
+
+server.tool(
+  "get_sending_domain",
+  DOMAIN_TOOL_DESCRIPTIONS.get_sending_domain,
+  {
+    id: z.string().min(1, "Domain ID is required").describe("Domain ID from list_sending_domains or add_sending_domain"),
+  },
+  async ({ id }: { id: string }) => {
+    try {
+      return domainsJson((await domainsRequest(domainPath(id))).data)
+    } catch (error) {
+      return domainsFailure("get sending domain", error)
+    }
+  }
+)
+
+server.tool(
+  "verify_sending_domain",
+  DOMAIN_TOOL_DESCRIPTIONS.verify_sending_domain,
+  {
+    id: z.string().min(1, "Domain ID is required").describe("Domain ID from list_sending_domains or add_sending_domain"),
+  },
+  async ({ id }: { id: string }) => {
+    try {
+      return domainsJson((await domainsRequest(`${domainPath(id)}/verify`, "POST")).data)
+    } catch (error) {
+      return domainsFailure("verify sending domain", error)
+    }
+  }
+)
+
+server.tool(
+  "delete_sending_domain",
+  DOMAIN_TOOL_DESCRIPTIONS.delete_sending_domain,
+  {
+    id: z.string().min(1, "Domain ID is required").describe("Domain ID from list_sending_domains"),
+  },
+  async ({ id }: { id: string }) => {
+    try {
+      await domainsRequest(domainPath(id), "DELETE")
+      return {
+        content: [
+          { type: "text" as const, text: "Sending domain deleted. Paubox no longer signs or sends mail from it." },
+        ],
+      }
+    } catch (error) {
+      return domainsFailure("delete sending domain", error)
     }
   }
 )

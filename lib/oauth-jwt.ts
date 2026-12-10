@@ -89,6 +89,43 @@ export async function verifyAccessToken(token: string): Promise<AccessTokenPaylo
   return payload as unknown as AccessTokenPayload
 }
 
+/** What the sign-in cookie carries between the authorize page and /oauth/callback. */
+export interface SignInFlow {
+  /** PKCE verifier for the IAM grant, never sent to the browser in the clear. */
+  verifier: string
+  /** Our state to next.paubox.com, checked on the way back. */
+  state: string
+  redirectUri: string
+  /** The MCP client's own state, echoed to its callback. */
+  clientState: string
+  /** The MCP client's PKCE challenge, bound into the auth code we issue. */
+  codeChallenge: string
+}
+
+export const SIGN_IN_TTL_SECONDS = 10 * 60
+
+export async function sealSignIn(flow: SignInFlow): Promise<string> {
+  return new EncryptJWT({ ...flow, type: 'sign_in' } as Record<string, unknown>)
+    .setProtectedHeader({ alg: 'dir', enc: 'A256GCM' })
+    .setIssuedAt()
+    .setExpirationTime(`${SIGN_IN_TTL_SECONDS}s`)
+    .encrypt(getEncryptionKey())
+}
+
+/** null for anything that is not an unexpired sign-in cookie of ours. */
+export async function openSignIn(token: string): Promise<SignInFlow | null> {
+  try {
+    const { payload } = await jwtDecrypt(token, getEncryptionKey(), {
+      keyManagementAlgorithms: ['dir'],
+      contentEncryptionAlgorithms: ['A256GCM'],
+    })
+    if (payload.type !== 'sign_in') return null
+    return payload as unknown as SignInFlow
+  } catch {
+    return null
+  }
+}
+
 // Single-use enforcement for authorization codes (OAuth 2.1 §4.1.2).
 // In-memory store works for a single Node process; for multi-instance
 // serverless deployments this should be backed by a shared store

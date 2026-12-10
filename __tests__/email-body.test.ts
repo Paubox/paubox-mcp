@@ -156,7 +156,7 @@ describe('paubox-email attachments pass-through', () => {
     const calls: HttpConfig[] = []
     const fn: HttpRequest = async (config) => {
       calls.push(config)
-      return { status: 200, data: { sourceTrackingId: 'trk_1', data: { message_id: 'm1' } } }
+      return { status: 200, data: { sourceTrackingId: 'trk_1', data: 'Service OK' } }
     }
     return { fn, calls }
   }
@@ -211,6 +211,42 @@ describe('paubox-email attachments pass-through', () => {
     const message = (calls[0].data as { data: { message: Record<string, unknown> } }).data.message
     expect(message.cc).toEqual(['c@example.com'])
     expect(message).not.toHaveProperty('bcc')
+  })
+
+  it('sendEmail sends no Idempotency-Key or externalId unless given', async () => {
+    const { fn, calls } = fakeHttp()
+    await sendEmail('key', base, fn)
+    expect(calls[0].headers).not.toHaveProperty('Idempotency-Key')
+    expect((calls[0].data as { data: { message: Record<string, unknown> } }).data.message).not.toHaveProperty('externalId')
+  })
+
+  it('sendEmail sends the Idempotency-Key header and externalId when given', async () => {
+    const { fn, calls } = fakeHttp()
+    await sendEmail('key', { ...base, idempotencyKey: 'wf-8812-551-3', externalId: 'ghl:contact:551' }, fn)
+    expect(calls[0].headers).toMatchObject({
+      'Idempotency-Key': 'wf-8812-551-3',
+      Authorization: 'Bearer key',
+    })
+    const message = (calls[0].data as { data: { message: Record<string, unknown> } }).data.message
+    expect(message.externalId).toBe('ghl:contact:551')
+  })
+
+  it('sendEmail reports the error details, e.g. a reused Idempotency-Key', async () => {
+    const fn: HttpRequest = async () => ({
+      status: 422,
+      data: {
+        errors: [
+          {
+            code: 422,
+            title: 'Unprocessable Entity',
+            details: 'Idempotency-Key was already used with a different request',
+          },
+        ],
+      },
+    })
+    await expect(sendEmail('key', { ...base, idempotencyKey: 'k' }, fn)).rejects.toThrow(
+      'Paubox Email API error (HTTP 422): Unprocessable Entity - Idempotency-Key was already used with a different request',
+    )
   })
 
   it('scheduleEmail forwards attachments too', async () => {

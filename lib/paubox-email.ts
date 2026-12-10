@@ -1,9 +1,10 @@
 import axios, { AxiosRequestConfig } from 'axios'
 import type { EmailAttachment } from './email-body'
+import { PAUBOX_API_BASE_URL } from './paubox-api'
 
 // All Email API requests are served under /v1/email; the bare /v1 prefix is
 // not routed and dies at the gateway with an HTML 404.
-export const EMAIL_API_BASE_URL = 'https://api.paubox.com/v1/email'
+export const EMAIL_API_BASE_URL = `${PAUBOX_API_BASE_URL}/v1/email`
 
 // Minimal shape we need from the HTTP client — `axios.request` satisfies it.
 // Exposed so unit tests can inject a fake without depending on jest's
@@ -23,11 +24,16 @@ export interface SendEmailOptions {
   forceSecureNotification?: boolean
   /** Already validated via normalizeAttachments(); passed through as-is. */
   attachments?: EmailAttachment[]
+  /** The caller's own id for the recipient record; returned by check_email_status. */
+  externalId?: string
+  /** Sent as the Idempotency-Key header: a repeat with the same key never sends twice. */
+  idempotencyKey?: string
 }
 
 export interface SendEmailResponse {
   sourceTrackingId?: string
-  data?: { message_id?: string }
+  // "Service OK"; the message ID only comes back from /message_receipt.
+  data?: string
   errors?: unknown
 }
 
@@ -67,12 +73,15 @@ function extractErrorDetail(body: unknown): string {
   if (body && typeof body === 'object') {
     const record = body as Record<string, unknown>
     if (Array.isArray(record.errors)) {
+      // `details` carries the reason (e.g. a reused Idempotency-Key); `title`
+      // alone is just the status text.
       const messages = record.errors
-        .map((e) =>
-          e && typeof e === 'object' && typeof (e as Record<string, unknown>).title === 'string'
-            ? (e as Record<string, unknown>).title
-            : null,
-        )
+        .map((e) => {
+          if (!e || typeof e !== 'object') return null
+          const parts = [(e as Record<string, unknown>).title, (e as Record<string, unknown>).details]
+            .filter((v): v is string => typeof v === 'string' && v.length > 0)
+          return parts.length > 0 ? parts.join(' - ') : null
+        })
         .filter((m): m is string => typeof m === 'string')
       if (messages.length > 0) return messages.join('; ')
     }
@@ -94,8 +103,6 @@ async function request(
 ): Promise<unknown> {
   const res = await http({
     ...config,
-    // Keep baseURL separate from url so the interceptors in
-    // lib/paubox-proxy.ts (which rewrite config.baseURL) still apply.
     baseURL: EMAIL_API_BASE_URL,
     headers: {
       Authorization: `Bearer ${apiKey}`,
@@ -124,7 +131,7 @@ async function request(
 }
 
 // Sends a secure email via POST /messages. Returns the parsed response body,
-// which on success includes sourceTrackingId and data.message_id.
+// which on success includes sourceTrackingId.
 export async function sendEmail(
   apiKey: string,
   options: SendEmailOptions,
@@ -150,10 +157,20 @@ export async function sendEmail(
         attachments: options.attachments ?? [],
         allowNonTLS: false,
         forceSecureNotification: options.forceSecureNotification ?? false,
+        ...(options.externalId ? { externalId: options.externalId } : {}),
       },
     },
   }
-  return (await request(apiKey, { method: 'post', url: '/messages', data: body }, http)) as SendEmailResponse
+  return (await request(
+    apiKey,
+    {
+      method: 'post',
+      url: '/messages',
+      data: body,
+      ...(options.idempotencyKey ? { headers: { 'Idempotency-Key': options.idempotencyKey } } : {}),
+    },
+    http,
+  )) as SendEmailResponse
 }
 
 export async function scheduleEmail(

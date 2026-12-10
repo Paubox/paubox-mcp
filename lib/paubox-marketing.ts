@@ -1,4 +1,5 @@
 import axios, { AxiosRequestConfig } from 'axios'
+import { PAUBOX_API_BASE_URL } from './paubox-api'
 
 // The Marketing API is served under /v1/marketing — the username-less gateway
 // scope in paubox_marketing's config/routes.rb. It resolves the caller's
@@ -7,7 +8,7 @@ import axios, { AxiosRequestConfig } from 'axios'
 // forms tools already use. As with email and forms, the /v1 prefix is
 // required: a bare /marketing base is unrouted and dies at the gateway with
 // an HTML 404.
-export const MARKETING_BASE_URL = 'https://api.paubox.com/v1/marketing'
+export const MARKETING_BASE_URL = `${PAUBOX_API_BASE_URL}/v1/marketing`
 
 // Minimal shape we need from the HTTP client — `axios.request` satisfies it.
 // Exposed so unit tests can inject a fake without depending on jest's
