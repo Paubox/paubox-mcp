@@ -6,6 +6,13 @@ This changelog tracks the **`@paubox/mcp` npm package** — the stdio server tha
 AI clients spawn locally. The hosted server at `https://mcp.paubox.com/mcp` is
 deployed independently from `main` and is not versioned here.
 
+## [2.4.0](https://github.com/Paubox/paubox-mcp/compare/v2.3.0...v2.4.0) (2026-12-10)
+
+
+### Features
+
+* add idempotencyKey and externalId to send_secure_email ([#95](https://github.com/Paubox/paubox-mcp/issues/95)) ([a994388](https://github.com/Paubox/paubox-mcp/commit/a994388bb6c79e1c0367e9fd2323cbb1b343e551))
+
 ## [2.3.0](https://github.com/Paubox/paubox-mcp/compare/v2.1.2...v2.3.0) (2026-12-09)
 
 
