@@ -53,5 +53,6 @@
   "create_webhook_endpoint",
   "get_webhook_endpoint",
   "update_webhook_endpoint",
-  "delete_webhook_endpoint"
+  "delete_webhook_endpoint",
+  "submit_feedback"
 ]

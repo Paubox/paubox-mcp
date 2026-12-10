@@ -120,6 +120,9 @@ export const TOOL_ANNOTATIONS: Record<string, ToolAnnotations> = {
   get_webhook_endpoint: read("Get webhook endpoint"),
   update_webhook_endpoint: write("Update webhook endpoint", { destructive: true, idempotent: true, openWorld: true }),
   delete_webhook_endpoint: write("Delete webhook endpoint", { destructive: true, idempotent: true }),
+
+  // Feedback
+  submit_feedback: write("Send feedback to Paubox", { destructive: false, openWorld: true }),
 }
 
 /**

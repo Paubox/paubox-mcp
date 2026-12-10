@@ -4,7 +4,7 @@ import { createMcpHandler } from "mcp-handler"
 import axios from 'axios'
 import * as Sentry from '@sentry/nextjs'
 import { registerAnnotatedTools } from '../../lib/tool-annotations'
-import { installAxiosIdentity, instrumentToolRegistration, reportToolFailure } from '../../lib/client-identity'
+import { CLIENT_VERSION, installAxiosIdentity, instrumentToolRegistration, reportToolFailure } from '../../lib/client-identity'
 import { verifyAccessToken } from '../../lib/oauth-jwt'
 import { getPublicOrigin } from '../../lib/origin'
 import { checkPauboxCredentials } from '../../lib/paubox-credentials'
@@ -27,6 +27,33 @@ import { createReceivingClient } from '../../lib/paubox-receiving'
 import { createDomainsClient } from '../../lib/paubox-domains'
 import { DOMAIN_TOOL_DESCRIPTIONS } from '../../lib/domain-tools'
 import { createWebhookClient, WEBHOOK_EVENTS } from '../../lib/paubox-webhooks'
+import {
+  FEEDBACK_CATEGORIES,
+  MESSAGE_MAX_LENGTH,
+  MESSAGE_MIN_LENGTH,
+  SUBMIT_FEEDBACK_DESCRIPTION,
+  submitFeedback,
+} from '../../lib/feedback'
+
+const feedbackToolSchema = {
+  category: z.enum(FEEDBACK_CATEGORIES).describe("docs: a docs page was wrong or missing. bug: something failed. tool: a tool's inputs or output were confusing. setup: stuck getting started (keys, DNS, OAuth). feature: a missing capability. other."),
+  message: z.string().min(MESSAGE_MIN_LENGTH).max(MESSAGE_MAX_LENGTH).describe("What you tried, what you expected and what happened. No PHI."),
+  tool: z.string().optional().describe("The tool the feedback is about, e.g. send_secure_email"),
+  doc_url: z.string().optional().describe("The docs page the feedback is about (https)"),
+  request_id: z.string().optional().describe("The 'Paubox request ID' (pbmcp-…) from a failed call"),
+  error_code: z.string().optional().describe("The error code or HTTP status from a failed call"),
+  agent: z.string().optional().describe("Your client or agent name, e.g. claude-code"),
+}
+
+type FeedbackToolInput = {
+  category: (typeof FEEDBACK_CATEGORIES)[number]
+  message: string
+  tool?: string
+  doc_url?: string
+  request_id?: string
+  error_code?: string
+  agent?: string
+}
 
 type RequestCredentials = {
   apiKey?: string
@@ -1948,6 +1975,32 @@ const mcpHandler = createMcpHandler(
           return { content: [{ type: "text", text: `Webhook endpoint ${endpoint_id} deleted.` }] }
         } catch (error) {
           return { content: [{ type: "text", text: webhookFailureText("delete webhook endpoint", error) }] }
+        }
+      }
+    )
+    server.tool(
+      "submit_feedback",
+      SUBMIT_FEEDBACK_DESCRIPTION,
+      feedbackToolSchema,
+      async (input: FeedbackToolInput) => {
+        // No API key needed: feedback about a failed setup is most useful
+        // precisely when the caller's credentials are the problem.
+        const result = await submitFeedback({
+          ...input,
+          source: 'mcp-hosted',
+          client_version: CLIENT_VERSION,
+        })
+        if (!result.ok) {
+          const detail = result.errors?.join('; ') ?? result.error
+          return { content: [{ type: "text", text: `❌ Feedback was not sent: ${detail}` }] }
+        }
+        return {
+          content: [
+            {
+              type: "text",
+              text: `Thanks — feedback sent to the Paubox team. Feedback ID: ${result.feedbackId}`,
+            },
+          ],
         }
       }
     )
