@@ -1580,11 +1580,9 @@ server.tool(
   {
     search: z.string().optional().describe("Search text; defaults to all subscribers"),
     subscriptionListId: z
-      .number()
-      .int()
-      .positive()
+      .string()
       .optional()
-      .describe("Restrict to a subscription list (integer ID from list_subscription_lists)"),
+      .describe("Restrict to a subscription list (UUID from list_subscription_lists)"),
     dynamicListId: z
       .string()
       .optional()
@@ -1606,7 +1604,7 @@ server.tool(
     withStats,
   }: {
     search?: string
-    subscriptionListId?: number
+    subscriptionListId?: string
     dynamicListId?: string
     orderBy?: string
     order?: "asc" | "desc"
@@ -1618,7 +1616,10 @@ server.tool(
       const response = await marketingRequest("/subscribers", {
         query: {
           search,
-          subscription_list_id: subscriptionListId,
+          subscription_list_id:
+            subscriptionListId === undefined
+              ? undefined
+              : validateMarketingUuid(subscriptionListId, "subscriptionListId"),
           dynamic_list_id:
             dynamicListId === undefined
               ? undefined
@@ -1643,11 +1644,9 @@ server.tool(
   {
     subscriberId: z.string().min(1, "Subscriber ID is required").describe("Subscriber UUID"),
     subscriptionListId: z
-      .number()
-      .int()
-      .positive()
+      .string()
       .optional()
-      .describe("Report subscribed/unsubscribed relative to this subscription list"),
+      .describe("Report subscribed/unsubscribed relative to this subscription list (UUID from list_subscription_lists)"),
     dynamicListId: z
       .string()
       .optional()
@@ -1661,7 +1660,7 @@ server.tool(
     withStats,
   }: {
     subscriberId: string
-    subscriptionListId?: number
+    subscriptionListId?: string
     dynamicListId?: string
     withStats?: boolean
   }) => {
@@ -1669,7 +1668,10 @@ server.tool(
       const validated = validateMarketingUuid(subscriberId, "subscriberId")
       const response = await marketingRequest(`/subscribers/${encodeURIComponent(validated)}`, {
         query: {
-          subscription_list_id: subscriptionListId,
+          subscription_list_id:
+            subscriptionListId === undefined
+              ? undefined
+              : validateMarketingUuid(subscriptionListId, "subscriptionListId"),
           dynamic_list_id:
             dynamicListId === undefined
               ? undefined
@@ -1698,11 +1700,9 @@ server.tool(
       .optional()
       .describe("Custom field name/value pairs"),
     subscriptionListId: z
-      .number()
-      .int()
-      .positive()
+      .string()
       .optional()
-      .describe("Additional subscription list to subscribe them to"),
+      .describe("Additional subscription list to subscribe them to (UUID from list_subscription_lists)"),
   },
   async ({
     email,
@@ -1717,7 +1717,7 @@ server.tool(
     firstName?: string
     lastName?: string
     customFields?: Array<{ name: string; value: unknown }>
-    subscriptionListId?: number
+    subscriptionListId?: string
   }) => {
     try {
       const body: Record<string, unknown> = {
@@ -1726,7 +1726,7 @@ server.tool(
           true
         ),
       }
-      if (subscriptionListId !== undefined) body.subscription_list_id = subscriptionListId
+      if (subscriptionListId !== undefined) body.subscription_list_id = validateMarketingUuid(subscriptionListId, "subscriptionListId")
       const response = await marketingRequest("/subscribers", { method: "POST", body })
       return marketingJson(flattenMarketingDocument(response))
     } catch (error) {
@@ -1749,11 +1749,9 @@ server.tool(
       .optional()
       .describe("Custom field name/value pairs to set"),
     subscriptionListId: z
-      .number()
-      .int()
-      .positive()
+      .string()
       .optional()
-      .describe("Subscription list to also subscribe them to"),
+      .describe("Subscription list to also subscribe them to (UUID from list_subscription_lists)"),
   },
   async ({
     subscriberId,
@@ -1770,7 +1768,7 @@ server.tool(
     firstName?: string
     lastName?: string
     customFields?: Array<{ name: string; value: unknown }>
-    subscriptionListId?: number
+    subscriptionListId?: string
   }) => {
     try {
       const validated = validateMarketingUuid(subscriberId, "subscriberId")
@@ -1780,7 +1778,7 @@ server.tool(
           false
         ),
       }
-      if (subscriptionListId !== undefined) body.subscription_list_id = subscriptionListId
+      if (subscriptionListId !== undefined) body.subscription_list_id = validateMarketingUuid(subscriptionListId, "subscriptionListId")
       const response = await marketingRequest(`/subscribers/${encodeURIComponent(validated)}`, {
         method: "PATCH",
         body,
@@ -1797,16 +1795,19 @@ server.tool(
   'Get the number of currently subscribed (not unsubscribed, not deleted) contacts on a Paubox Email Marketing subscription list. Defaults to the "All contacts" list.',
   {
     subscriptionListId: z
-      .number()
-      .int()
-      .positive()
+      .string()
       .optional()
-      .describe("Subscription list ID (defaults to the account's default list)"),
+      .describe("Subscription list UUID from list_subscription_lists (defaults to the account's default list)"),
   },
-  async ({ subscriptionListId }: { subscriptionListId?: number }) => {
+  async ({ subscriptionListId }: { subscriptionListId?: string }) => {
     try {
       const response = await marketingRequest("/subscribers/subscribed_count", {
-        query: { subscription_list_id: subscriptionListId },
+        query: {
+          subscription_list_id:
+            subscriptionListId === undefined
+              ? undefined
+              : validateMarketingUuid(subscriptionListId, "subscriptionListId"),
+        },
       })
       return marketingJson(response)
     } catch (error) {
@@ -1848,7 +1849,7 @@ server.tool(
 
 server.tool(
   "list_subscription_lists",
-  'List Paubox Email Marketing subscription lists (static audiences) with their integer IDs, subscriber counts, and which one is the default "All contacts" list. The IDs returned here are what subscriptionListId expects elsewhere.',
+  'List Paubox Email Marketing subscription lists (static audiences) with their UUIDs, subscriber counts, and which one is the default "All contacts" list. The IDs returned here are what subscriptionListId expects elsewhere.',
   {
     orderBy: z.string().optional().describe("Sort field (default name)"),
     order: z.enum(["asc", "desc"]).optional().describe("Sort direction (default asc)"),
@@ -1874,7 +1875,7 @@ server.tool(
 
 server.tool(
   "create_subscription_list",
-  "Create a new (empty) Paubox Email Marketing subscription list. Returns the list's integer ID for use with create_subscriber and list_subscribers.",
+  "Create a new (empty) Paubox Email Marketing subscription list. Returns the list's UUID for use with create_subscriber and list_subscribers.",
   {
     name: z.string().min(1, "Name is required").describe("Name for the new subscription list"),
   },

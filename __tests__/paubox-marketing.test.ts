@@ -19,6 +19,8 @@ import {
 type HttpConfig = Parameters<HttpRequest>[0]
 
 const UUID = '11111111-2222-4333-8444-555555555555'
+// list_subscription_lists returns uuids, and the API takes them as subscription_list_id.
+const LIST_UUID = '271270b2-350c-4894-861c-675570be6b3a'
 
 function fakeHttp(
   impl: (config: HttpConfig) => Promise<{ status: number; data: unknown }> = async () => ({
@@ -85,12 +87,12 @@ describe('identifier validation', () => {
   })
 
   it('accepts positive integer ids and rejects everything else', () => {
-    expect(validateIntegerId(42, 'subscriptionListId')).toBe('42')
-    expect(validateIntegerId(' 7 ', 'subscriptionListId')).toBe('7')
-    expect(() => validateIntegerId(0, 'subscriptionListId')).toThrow(/positive integer/i)
-    expect(() => validateIntegerId(-1, 'subscriptionListId')).toThrow(/positive integer/i)
-    expect(() => validateIntegerId(1.5, 'subscriptionListId')).toThrow(/positive integer/i)
-    expect(() => validateIntegerId('3; DROP', 'subscriptionListId')).toThrow(/positive integer/i)
+    expect(validateIntegerId(42, 'campaignMailingId')).toBe('42')
+    expect(validateIntegerId(' 7 ', 'campaignMailingId')).toBe('7')
+    expect(() => validateIntegerId(0, 'campaignMailingId')).toThrow(/positive integer/i)
+    expect(() => validateIntegerId(-1, 'campaignMailingId')).toThrow(/positive integer/i)
+    expect(() => validateIntegerId(1.5, 'campaignMailingId')).toThrow(/positive integer/i)
+    expect(() => validateIntegerId('3; DROP', 'campaignMailingId')).toThrow(/positive integer/i)
   })
 })
 
@@ -157,7 +159,7 @@ describe('request construction', () => {
     const { fn, calls } = fakeHttp()
     await client(fn).listSubscribers({
       search: 'jane',
-      subscriptionListId: 12,
+      subscriptionListId: LIST_UUID,
       orderBy: 'email',
       order: 'asc',
       page: 2,
@@ -166,7 +168,7 @@ describe('request construction', () => {
     })
     expect(calls[0].params).toEqual({
       search: 'jane',
-      subscription_list_id: '12',
+      subscription_list_id: LIST_UUID,
       order_by: 'email',
       order: 'asc',
       page: 2,
@@ -245,7 +247,7 @@ describe('subscriber writes', () => {
         phoneNumber: '+15551234567',
         customFields: [{ name: 'Clinic', value: 'North' }],
       },
-      12,
+      LIST_UUID,
     )
     expect(calls[0].method).toBe('post')
     expect(calls[0].data).toEqual({
@@ -256,7 +258,7 @@ describe('subscriber writes', () => {
         last_name: 'Doe',
         custom_fields: [{ name: 'Clinic', value: 'North' }],
       },
-      subscription_list_id: '12',
+      subscription_list_id: LIST_UUID,
     })
   })
 
@@ -289,6 +291,45 @@ describe('subscriber writes', () => {
     await expect(
       client(fn).updateSubscriber('../../current_customer', { firstName: 'X' }),
     ).rejects.toThrow(/subscriberId must be a UUID/)
+    expect(calls).toHaveLength(0)
+  })
+})
+
+describe('subscription list ids', () => {
+  // Lists key on uuid. The old integer validation rejected every id that
+  // list_subscription_lists returns, so no subscriber could join a named list.
+  it('scopes get_subscriber and the subscribed count by list uuid', async () => {
+    const { fn, calls } = fakeHttp()
+    await client(fn).getSubscriber(UUID, { subscriptionListId: LIST_UUID })
+    await client(fn).getSubscribedCount(LIST_UUID)
+    expect(calls[0].params).toEqual({ subscription_list_id: LIST_UUID })
+    expect(calls[1].params).toEqual({ subscription_list_id: LIST_UUID })
+  })
+
+  it('sends the list uuid when updating a subscriber', async () => {
+    const { fn, calls } = fakeHttp()
+    await client(fn).updateSubscriber(UUID, { firstName: 'Janet' }, LIST_UUID)
+    expect(calls[0].data).toEqual({
+      subscriber: { first_name: 'Janet' },
+      subscription_list_id: LIST_UUID,
+    })
+  })
+
+  it.each([
+    ['an integer id', '12'],
+    ['a path splice', '../current_customer'],
+    ['an empty string', '  '],
+  ])('rejects %s before any request', async (_label, bad) => {
+    const { fn, calls } = fakeHttp()
+    await expect(client(fn).listSubscribers({ subscriptionListId: bad })).rejects.toThrow(
+      /subscriptionListId (must be a UUID|is required)/,
+    )
+    await expect(
+      client(fn).createSubscriber({ email: 'jane@example.com' }, bad),
+    ).rejects.toThrow(/subscriptionListId (must be a UUID|is required)/)
+    await expect(client(fn).getSubscribedCount(bad)).rejects.toThrow(
+      /subscriptionListId (must be a UUID|is required)/,
+    )
     expect(calls).toHaveLength(0)
   })
 })
