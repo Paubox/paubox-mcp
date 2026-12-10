@@ -250,6 +250,8 @@ These tools read and write the account's setup as `paubox.toml`, the same file `
 - `plan_project_config`: What applying `files` would change: `changes`, `unmanaged` (on the account, not in the file; kept unless `prune`), `warnings`, `errors` (problems that block an apply), and a `plan_id`. Changes nothing. Read-only
 - `apply_project_config`: Apply the plan. Takes the same `files` and `prune` plus the `plan_id`; if the files **or the account** changed since the plan, nothing is applied and the new plan comes back for review. A new webhook's signing secret appears once in the result. If a change fails, the result lists what was already applied. Always asks first
 
+Templates are matched by `id`, because an account can hold several templates with the same name; leave `id` out for a new one. Listing forms needs a key with the `forms` scope or full access; with a plain Email API key, `forms` comes back under `skipped`.
+
 The rules: a section left out of `paubox.toml` is not managed at all; nothing is deleted unless `prune` is true (forms are archived, not deleted); and anything an apply can tell in advance would fail part-way blocks it whole. Mailbox passwords are `env(VAR_NAME)` and never literal. The stdio package reads them from its own environment; the hosted server can't see yours, so a new mailbox with a password is a plan error that points at `create_receiving_mailbox`.
 
 **Example Usage:**

@@ -76,6 +76,8 @@ export interface ReceivingDomainConfig {
 }
 
 export interface TemplateConfig {
+  /** Names repeat on real accounts, so templates are matched by id. Absent for a new one. */
+  id?: number
   name: string
   file: string
 }
@@ -317,10 +319,17 @@ export async function parseProject(text: string): Promise<ProjectConfig> {
   const templates = c.entries(root, "templates")
   if (templates) {
     config.templates = templates.map(({ table, path }) => {
-      c.keys(table, path, ["name", "file"])
-      return { name: c.string(table, "name", path, true) ?? "", file: c.string(table, "file", path, true) ?? "" }
+      c.keys(table, path, ["id", "name", "file"])
+      const template: TemplateConfig = {
+        name: c.string(table, "name", path, true) ?? "",
+        file: c.string(table, "file", path, true) ?? "",
+      }
+      const id = c.integer(table, "id", path)
+      if (id !== undefined) template.id = id
+      return template
     })
-    c.unique(config.templates, (t) => t.name || undefined, "templates", "template")
+    // Ids, not names: names repeat on real accounts.
+    c.unique(config.templates, (t) => (t.id === undefined ? undefined : String(t.id)), "templates", "id")
   }
 
   const forms = c.entries(root, "forms")
@@ -361,7 +370,8 @@ export type ProjectFiles = Record<string, string>
 
 export interface LoadedProject {
   config: ProjectConfig
-  templateBodies: Map<string, string>
+  /** Index into config.templates → body; by position, because names repeat. */
+  templateBodies: Map<number, string>
   formSchemas: Map<number, unknown>
 }
 
@@ -385,10 +395,10 @@ export async function loadProject(files: ProjectFiles): Promise<LoadedProject> {
     return content ?? null
   }
 
-  const templateBodies = new Map<string, string>()
+  const templateBodies = new Map<number, string>()
   config.templates?.forEach((t, i) => {
     const body = read(t.file, `templates[${i}].file`)
-    if (body !== null) templateBodies.set(t.name, body)
+    if (body !== null) templateBodies.set(i, body)
   })
 
   const formSchemas = new Map<number, unknown>()
@@ -453,7 +463,10 @@ interface DnsRecord extends DnsExpectation {
 export interface RemoteDomain { id: number; name: string; status: string; dns_records: DnsRecord[] }
 export interface RemoteWebhook { id: string; target_url: string; status: string; events: string[] }
 export interface RemoteMailbox { id: number | string; name: string; quota_bytes?: number }
-export interface RemoteReceiving { domain: { id: number; domain: string }; mailboxes: RemoteMailbox[] }
+export interface RemoteReceiving {
+  domain: { id: number; domain: string; capabilities?: { receiving?: boolean } }
+  mailboxes: RemoteMailbox[]
+}
 export interface RemoteTemplate { id: number; name: string; body: string }
 export interface RemoteForm {
   id: string
@@ -572,7 +585,7 @@ export function createProjectApi({ apiKey, baseUrl, fetch, timeoutMs = 15000 }: 
     deleteWebhook: (hookId: string) => call(`${webhooks}/${id(hookId)}`, "DELETE"),
 
     listReceivingDomains: async () =>
-      (await call<{ data: { id: number; domain: string }[] }>(`${email}/receiving/domains`)).data ?? [],
+      (await call<{ data: RemoteReceiving["domain"][] }>(`${email}/receiving/domains`)).data ?? [],
     listMailboxes: async (domainId: number) =>
       (await call<{ data: RemoteMailbox[] }>(`${email}/receiving/domains/${id(domainId)}/mailboxes`)).data ?? [],
     createReceivingDomain: async (slug: string) =>
@@ -624,7 +637,8 @@ export async function fetchRemote(
   if (want.has("domains")) state.domains = await api.listDomains()
   if (want.has("webhooks")) state.webhooks = await api.listWebhooks()
   if (want.has("receiving")) {
-    const domains = await api.listReceivingDomains()
+    // The list also carries domains with receiving turned off; leave those out.
+    const domains = (await api.listReceivingDomains()).filter((d) => d.capabilities?.receiving !== false)
     state.receiving = await Promise.all(domains.map(async (domain) => ({ domain, mailboxes: await api.listMailboxes(domain.id) })))
   }
   if (want.has("templates")) state.templates = await api.listTemplates()
@@ -632,12 +646,13 @@ export async function fetchRemote(
     try {
       state.forms = await api.listForms(formsCustomerId)
     } catch (err) {
-      // Forms may not be provisioned, or the key may lack the forms scope.
-      // Skip that one section rather than fail the whole pull.
-      if (!(err instanceof ProjectApiError) || ![400, 401, 403, 404].includes(err.status)) throw err
+      // The Forms API infers the customer from the key, but only a key with
+      // the forms scope or full access may list forms; a plain Email API key
+      // gets 401. Skip that one section rather than fail the whole pull.
+      if (!(err instanceof ProjectApiError) || ![401, 403].includes(err.status)) throw err
       state.skipped.push({
         section: "forms",
-        reason: `${err.message}. The key may lack the forms scope, or pass forms_customer_id`,
+        reason: `${err.message}. Listing forms needs an API key with the forms scope or full access`,
       })
     }
   }
@@ -743,14 +758,20 @@ export async function pullFiles(remote: RemoteState, previous?: ProjectConfig): 
   }
 
   if (remote.templates) {
-    const before = new Map(previous?.templates?.map((t) => [t.name, t.file]))
+    // Keep the paths the previous file chose, matched by id: names repeat.
+    const before = new Map(previous?.templates?.filter((t) => t.id !== undefined).map((t) => [t.id as number, t.file]))
     config.templates = [...remote.templates]
-      .sort((a, b) => a.name.localeCompare(b.name))
+      .sort((a, b) => a.name.localeCompare(b.name) || a.id - b.id)
       .map((t) => {
-        const file = before.get(t.name) ?? uniquePath(`${ASSET_DIR}/templates/${slugify(t.name, `template-${t.id}`)}`, ".hbs", used)
+        const kept = before.get(t.id)
+        // Same-named templates get -2, -3… so neither overwrites the other.
+        const file =
+          kept && !used.has(kept)
+            ? kept
+            : uniquePath(`${ASSET_DIR}/templates/${slugify(t.name, `template-${t.id}`)}`, ".hbs", used)
         used.add(file)
         files[file] = t.body
-        return { name: t.name, file }
+        return { id: t.id, name: t.name, file }
       })
   }
 
@@ -1113,11 +1134,43 @@ class Planner {
   }
 
   templates(remote: RemoteTemplate[]): void {
-    const byName = new Map(remote.map((t) => [t.name, t]))
-    for (const template of this.project.config.templates ?? []) {
-      const body = this.project.templateBodies.get(template.name) as string
-      const existing = byName.get(template.name)
-      byName.delete(template.name)
+    const local = this.project.config.templates ?? []
+    const unmatched = new Map(remote.map((t) => [t.id, t]))
+
+    // Ids first, then names: an entry without an id adopts the one remote
+    // template with its name. With several, which one it means is a guess,
+    // so that is an error rather than another duplicate.
+    const pairs: [number, RemoteTemplate | undefined][] = []
+    local.forEach((template, i) => {
+      if (template.id === undefined) return
+      const existing = unmatched.get(template.id)
+      if (!existing) {
+        this.plan.errors.push(
+          `templates[${i}]: no template ${template.id} on this account ("${template.name}"). Remove the id to create it, or pull to refresh ids.`
+        )
+        return
+      }
+      unmatched.delete(existing.id)
+      pairs.push([i, existing])
+    })
+    local.forEach((template, i) => {
+      if (template.id !== undefined) return
+      const sameName = [...unmatched.values()].filter((t) => t.name === template.name)
+      if (sameName.length > 1) {
+        this.plan.errors.push(
+          `templates[${i}]: ${sameName.length} templates on this account are named "${template.name}" ` +
+            `(ids ${sameName.map((t) => t.id).join(", ")}). Add the id of the one this entry is.`
+        )
+        return
+      }
+      if (sameName[0]) unmatched.delete(sameName[0].id)
+      pairs.push([i, sameName[0]])
+    })
+    pairs.sort(([a], [b]) => a - b)
+
+    for (const [i, existing] of pairs) {
+      const template = local[i]
+      const body = this.project.templateBodies.get(i) as string
       if (!existing) {
         this.add({
           section: "templates",
@@ -1125,20 +1178,29 @@ class Planner {
           target: template.name,
           details: [`body: ${template.file}`],
           destructive: false,
-          apply: async () => ({ data: { id: (await this.api.createTemplate(template.name, body)).id } }),
+          apply: async () => ({
+            notes: ["Pull to record the new template's id in paubox.toml."],
+            data: { id: (await this.api.createTemplate(template.name, body)).id },
+          }),
         })
-      } else if (existing.body !== body) {
-        this.add({
-          section: "templates",
-          action: "update",
-          target: template.name,
-          details: [`body: changed (${template.file})`],
-          destructive: false,
-          apply: async () => void (await this.api.updateTemplate(existing.id, template.name, body)),
-        })
+        continue
       }
+      const details: string[] = []
+      if (existing.name !== template.name) details.push(`name: ${show(existing.name)} → ${show(template.name)}`)
+      if (existing.body !== body) details.push(`body: changed (${template.file})`)
+      if (details.length === 0) continue
+      this.add({
+        section: "templates",
+        action: "update",
+        target: `${template.name} (${existing.id})`,
+        details,
+        destructive: false,
+        apply: async () => void (await this.api.updateTemplate(existing.id, template.name, body)),
+      })
     }
-    for (const [name, existing] of byName) this.extra("templates", name, () => this.api.deleteTemplate(existing.id))
+    for (const existing of unmatched.values()) {
+      this.extra("templates", `${existing.name} (${existing.id})`, () => this.api.deleteTemplate(existing.id))
+    }
   }
 
   forms(remote: RemoteForm[]): void {
@@ -1390,7 +1452,7 @@ export function registerProjectTools(server: any, options: ProjectToolsOptions):
         .array(z.enum(PROJECT_SECTIONS))
         .optional()
         .describe("Sections to include. Default: every section, or the sections current_toml already manages"),
-      forms_customer_id: z.number().int().positive().optional().describe("Forms customer id, if forms can't be listed without it"),
+      forms_customer_id: z.number().int().positive().optional().describe("Forms customer id to record in paubox.toml. Only needed to create forms: listing infers the customer from the key"),
       current_toml: z.string().optional().describe("The existing paubox.toml, to refresh it rather than start over"),
     },
     (args: { sections?: Section[]; forms_customer_id?: number; current_toml?: string }) =>

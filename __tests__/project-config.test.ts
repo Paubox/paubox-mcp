@@ -178,7 +178,7 @@ describe('pull_project_config', () => {
     const paubox = fakePaubox()
     paubox.failOn('GET /v1/forms', 403)
     const { skipped } = await pullProject(paubox.api, { sections: ['forms'] })
-    expect(skipped).toEqual([{ section: 'forms', reason: expect.stringContaining('HTTP 403: nope') }])
+    expect(skipped).toEqual([{ section: 'forms', reason: expect.stringContaining('forms scope or full access') }])
   })
 })
 
@@ -199,7 +199,7 @@ describe('plan and apply', () => {
     expect(plan.changes.map((c) => `${c.action} ${c.section} ${c.target}`)).toEqual([
       'create webhooks https://new.example.com/hook',
       'update webhooks https://hooks.example.com/paubox',
-      'update templates welcome',
+      'update templates welcome (5)',
       'update forms Patient Intake v2',
     ])
     expect(plan.plan_id).toMatch(/^plan_[0-9a-f]{16}$/)
@@ -306,6 +306,87 @@ describe('plan and apply', () => {
       applied: [expect.anything(), expect.anything(), expect.anything()],
       failed: { index: 3, section: 'forms', error: 'HTTP 422: nope' },
     })
+  })
+})
+
+describe('staging findings', () => {
+  const dupes = [
+    { id: 11, name: 'secure_message_template', body: 'one' },
+    { id: 12, name: 'secure_message_template', body: 'two' },
+    { id: 13, name: 'secure_message_template', body: 'three' },
+  ]
+
+  it('pulls same-named templates to separate files, keyed by id, and round-trips', async () => {
+    const paubox = fakePaubox()
+    paubox.state.templates = dupes
+    const { files } = await pullProject(paubox.api, { sections: ['templates'] })
+    expect(Object.keys(files).sort()).toEqual([
+      'paubox.toml',
+      'paubox/templates/secure-message-template-2.hbs',
+      'paubox/templates/secure-message-template-3.hbs',
+      'paubox/templates/secure-message-template.hbs',
+    ])
+    expect(files['paubox.toml']).toContain('id = 13')
+    const plan = await planProject(paubox.api, { files, prune: true })
+    expect(plan).toMatchObject({ changes: [], unmanaged: [], errors: [] })
+
+    files['paubox/templates/secure-message-template-2.hbs'] = 'TWO'
+    const edited = await planProject(paubox.api, { files })
+    await applyProject(paubox.api, { files, plan_id: edited.plan_id })
+    expect(paubox.writes()).toEqual([
+      { method: 'PATCH', path: '/v1/email/dynamic_templates/12', body: { name: 'secure_message_template', body: 'TWO' } },
+    ])
+  })
+
+  it('refuses to guess which same-named template an id-less entry means', async () => {
+    const paubox = fakePaubox()
+    paubox.state.templates = dupes
+    const plan = await planProject(paubox.api, {
+      files: {
+        'paubox.toml': 'version = 1\n[[templates]]\nname = "secure_message_template"\nfile = "t.hbs"\n',
+        't.hbs': 'x',
+      },
+    })
+    expect(plan.errors).toEqual([expect.stringContaining('(ids 11, 12, 13)')])
+  })
+
+  it('renames in place, and rejects duplicate ids but not duplicate names', async () => {
+    const paubox = fakePaubox()
+    const { files } = await pullProject(paubox.api, { sections: ['templates'] })
+    files['paubox.toml'] = files['paubox.toml'].replace('name = "welcome"', 'name = "welcome-v2"')
+    const plan = await planProject(paubox.api, { files })
+    expect(plan.changes).toEqual([expect.objectContaining({ action: 'update', details: ['name: "welcome" → "welcome-v2"'] })])
+
+    await expect(
+      parseProject('version = 1\n[[templates]]\nid = 1\nname = "a"\nfile = "a"\n[[templates]]\nid = 1\nname = "b"\nfile = "b"\n')
+    ).rejects.toThrow(/duplicate id "1"/)
+    await expect(
+      parseProject('version = 1\n[[templates]]\nname = "a"\nfile = "a"\n[[templates]]\nname = "a"\nfile = "b"\n')
+    ).resolves.toBeTruthy()
+  })
+
+  it('skips forms on a 401 with a key-scope hint, and fails on other errors', async () => {
+    const paubox = fakePaubox()
+    paubox.failOn('GET /v1/forms', 401)
+    const { skipped } = await pullProject(paubox.api, { sections: ['forms'] })
+    expect(skipped[0].reason).toContain('forms scope or full access')
+    expect(skipped[0].reason).not.toContain('customer')
+
+    const other = fakePaubox()
+    other.failOn('GET /v1/forms', 500)
+    await expect(pullProject(other.api, { sections: ['forms'] })).rejects.toThrow('HTTP 500')
+  })
+
+  it('leaves out domains with receiving turned off', async () => {
+    const paubox = fakePaubox()
+    paubox.state.receiving = [
+      { id: 3, domain: 'acme.inbound.paubox.com', capabilities: { receiving: true } },
+      { id: 4, domain: 'mail.example.com', capabilities: { receiving: false } },
+    ] as typeof paubox.state.receiving
+    const { files } = await pullProject(paubox.api, { sections: ['receiving'] })
+    expect(files['paubox.toml']).toContain('acme.inbound.paubox.com')
+    expect(files['paubox.toml']).not.toContain('mail.example.com')
+    expect(paubox.calls.map((c) => c.path)).not.toContain('/v1/email/receiving/domains/4/mailboxes')
   })
 })
 
