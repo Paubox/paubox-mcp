@@ -17,6 +17,7 @@ import {
   validateFeedback,
 } from "./feedback.js"
 import { DOMAIN_TOOL_DESCRIPTIONS } from "./domain-tools.js"
+import { errorsDetail, forbiddenMessage, WEBHOOK_FORBIDDEN_HINT } from "./api-errors.js"
 import { createProjectApi, registerProjectTools } from "./project-config.js"
 
 const apiKey = process.env.PAUBOX_API_KEY
@@ -91,7 +92,8 @@ async function emailRequest(
   }
 
   if (!response.ok) {
-    const detail = extractEmailErrorDetail(payload) ?? (rawBody ? rawBody.slice(0, 300) : "")
+    const detail = errorsDetail(payload) || rawBody.slice(0, 300)
+    if (response.status === 403) throw new Error(forbiddenMessage("Email API", detail))
     throw new Error(
       `Paubox Email API error (HTTP ${response.status})${detail ? `: ${detail}` : ""}`
     )
@@ -111,26 +113,9 @@ async function emailRequest(
     throw new Error("Unexpected response from the Paubox Email API")
   }
   if (record.errors !== undefined && record.data === undefined && record.sourceTrackingId === undefined) {
-    const detail = extractEmailErrorDetail(record)
-    throw new Error(detail ?? "The Paubox Email API returned errors")
+    throw new Error(errorsDetail(record) || "The Paubox Email API returned errors")
   }
   return record as EmailApiResponse
-}
-
-function extractEmailErrorDetail(payload: unknown): string | undefined {
-  if (typeof payload !== "object" || payload === null) return undefined
-  const errors = (payload as Record<string, unknown>).errors
-  if (!Array.isArray(errors) || errors.length === 0) return undefined
-  const parts = errors
-    .map((err) => {
-      if (typeof err === "object" && err !== null) {
-        const record = err as Record<string, unknown>
-        return [record.title, record.details].filter((v) => typeof v === "string").join(" - ")
-      }
-      return typeof err === "string" ? err : ""
-    })
-    .filter((part) => part.length > 0)
-  return parts.length > 0 ? parts.join("; ") : undefined
 }
 
 async function sendMessage(options: SendMessageOptions): Promise<EmailApiResponse> {
@@ -2357,12 +2342,16 @@ async function receivingFetch(
     } catch {
       // ignore unreadable bodies
     }
-    const detail = raw ? raw.slice(0, 300) : ""
-    if (response.status === 401 || response.status === 403) {
-      throw new Error(
-        `Paubox Receiving API rejected the API key (HTTP ${response.status})${detail ? `: ${detail}` : ""}`
-      )
+    let detail = raw.slice(0, 300)
+    try {
+      detail = errorsDetail(JSON.parse(raw)) || detail
+    } catch {
+      // keep the raw slice
     }
+    if (response.status === 401) {
+      throw new Error(`Paubox Receiving API rejected the API key (HTTP 401)${detail ? `: ${detail}` : ""}`)
+    }
+    if (response.status === 403) throw new Error(forbiddenMessage("Receiving API", detail))
     throw new Error(
       `Paubox Receiving API error (HTTP ${response.status})${detail ? `: ${detail}` : ""}`
     )
@@ -2738,18 +2727,15 @@ async function webhookRequest(
     let detail = raw ? raw.slice(0, 300) : ""
     try {
       const parsed = JSON.parse(raw) as Record<string, unknown>
-      if (typeof parsed.message === "string") detail = parsed.message
+      detail = (typeof parsed.message === "string" && parsed.message) || errorsDetail(parsed) || detail
     } catch {
       // keep the raw slice
     }
-    if (response.status === 401 || response.status === 403) {
-      const hint =
-        response.status === 403
-          ? " The key may not be scoped for one of the requested events."
-          : ""
-      throw new Error(
-        `Paubox Webhook API rejected the API key (HTTP ${response.status})${detail ? `: ${detail}` : ""}.${hint}`
-      )
+    if (response.status === 401) {
+      throw new Error(`Paubox Webhook API rejected the API key (HTTP 401)${detail ? `: ${detail}` : ""}.`)
+    }
+    if (response.status === 403) {
+      throw new Error(forbiddenMessage("Webhook API", detail, WEBHOOK_FORBIDDEN_HINT))
     }
     throw new Error(
       `Paubox Webhook API error (HTTP ${response.status})${detail ? `: ${detail}` : ""}`

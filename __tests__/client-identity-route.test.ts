@@ -24,6 +24,7 @@ let testServer: TestServer
 let proxy: http.Server
 let seen: Seen[] = []
 let respondStatus = 503
+let respondBody: unknown
 const originalEnv = {
   HTTPS_PROXY: process.env.HTTPS_PROXY,
   https_proxy: process.env.https_proxy,
@@ -51,10 +52,10 @@ beforeAll(async () => {
     req.resume()
     req.on('end', () => {
       res.writeHead(respondStatus, { 'Content-Type': 'application/json' })
-      res.end(JSON.stringify(respondStatus < 300
+      res.end(JSON.stringify(respondBody ?? (respondStatus < 300
         // pb_email_api's CreateResponse for POST /v1/email/messages.
         ? { sourceTrackingId: 'trk-sent-1', customHeaders: {}, data: 'Service OK' }
-        : { errors: [{ code: respondStatus, title: 'Error', details: 'simulated' }] }))
+        : { errors: [{ code: respondStatus, title: 'Error', details: 'simulated' }] })))
     })
   })
   const { key, cert } = selfSignedCert()
@@ -90,6 +91,7 @@ afterAll(async () => {
 
 beforeEach(() => {
   seen = []
+  respondBody = undefined
 })
 
 async function callTool(name: string, args: Record<string, unknown>) {
@@ -123,6 +125,36 @@ describe('send_secure_email result', () => {
     expect(text).not.toContain('Message ID')
     expect(text).not.toContain('undefined')
   })
+
+  const send = {
+    from: 'sender@clinic.example',
+    to: ['patient@example.com'],
+    subject: 'Lab results for Jane',
+    message: 'Your A1C is 6.1',
+  }
+
+  it("shows the API's reason for a refused sending domain, with the request id", async () => {
+    respondStatus = 400
+    respondBody = { errors: [{ code: 400, title: 'Bad Request', details: 'From domain is not verified' }] }
+    const text = (await callTool('send_secure_email', send)).content.map((c) => c.text).join('\n')
+
+    expect(text).toContain('❌ Failed to send email: Paubox Email API error (HTTP 400): From domain is not verified')
+    expect(text).not.toContain('Bad Request')
+    expect(text).toMatch(/Paubox request ID: pbmcp-[0-9a-f-]{36}/)
+    for (const value of [send.from, send.to[0], send.subject, send.message]) {
+      expect(text).not.toContain(value)
+    }
+  }, 30000)
+
+  it('reports a 403 as a refusal with the reason, not a rejected key', async () => {
+    respondStatus = 403
+    respondBody = { errors: [{ code: 403, title: 'Account Under Review', details: 'api_customer_under_signup_hold' }] }
+    const text = (await callTool('send_secure_email', send)).content.map((c) => c.text).join('\n')
+
+    expect(text).toContain('Paubox Email API refused the request (HTTP 403): api_customer_under_signup_hold.')
+    expect(text).not.toContain('rejected the API key')
+    expect(text).toMatch(/Paubox request ID: pbmcp-[0-9a-f-]{36}/)
+  }, 30000)
 })
 
 describe('hosted server client identification (ADR-050)', () => {

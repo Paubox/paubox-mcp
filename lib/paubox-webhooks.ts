@@ -1,6 +1,7 @@
 import axios, { AxiosRequestConfig } from 'axios'
 import { PAUBOX_API_BASE_URL } from './paubox-api'
 import { HttpRequest } from './paubox-email'
+import { errorsDetail, forbiddenMessage, WEBHOOK_FORBIDDEN_HINT } from '../src/api-errors'
 
 // The public gateway exposes only /v1/webhooks/endpoints and rewrites it onto
 // the service's own /v1/endpoints, so the producers' event-ingest route is not
@@ -66,37 +67,19 @@ function extractErrorDetail(data: unknown): string {
   // one through.
   const message = body.message ?? body.error ?? body.detail
   if (typeof message === 'string' && message.length > 0) return message
-  const errors = body.errors
-  if (Array.isArray(errors)) {
-    const parts = errors
-      .map((entry) => {
-        if (typeof entry === 'string') return entry
-        if (typeof entry === 'object' && entry !== null) {
-          const record = entry as Record<string, unknown>
-          const title = record.title ?? record.message ?? record.detail
-          if (typeof title === 'string') return title
-        }
-        return ''
-      })
-      .filter((part) => part.length > 0)
-    if (parts.length > 0) return parts.join('; ')
-  }
-  return ''
+  return errorsDetail(body)
 }
 
 function mapErrorResponse(status: number, data: unknown): PauboxWebhookError {
   const detail = extractErrorDetail(data)
-  if (status === 401 || status === 403) {
-    // 403 is the service saying this key is not scoped for one of the events,
-    // which is a different fix from a bad key — say so.
-    const hint =
-      status === 403
-        ? ' The key may not be scoped for one of the requested events.'
-        : ''
+  if (status === 401) {
     return new PauboxWebhookError(
-      `Paubox Webhook API rejected the API key (HTTP ${status})${detail ? `: ${detail}` : ''}.${hint}`,
+      `Paubox Webhook API rejected the API key (HTTP 401)${detail ? `: ${detail}` : ''}.`,
       status,
     )
+  }
+  if (status === 403) {
+    return new PauboxWebhookError(forbiddenMessage('Webhook API', detail, WEBHOOK_FORBIDDEN_HINT), 403)
   }
   if (status === 404) {
     return new PauboxWebhookError(detail || 'Webhook endpoint not found.', 404)

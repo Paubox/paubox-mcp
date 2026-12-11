@@ -245,7 +245,7 @@ describe('paubox-email attachments pass-through', () => {
       },
     })
     await expect(sendEmail('key', { ...base, idempotencyKey: 'k' }, fn)).rejects.toThrow(
-      'Paubox Email API error (HTTP 422): Unprocessable Entity - Idempotency-Key was already used with a different request',
+      'Paubox Email API error (HTTP 422): Idempotency-Key was already used with a different request',
     )
   })
 
