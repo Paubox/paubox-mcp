@@ -1,7 +1,7 @@
 {
   "family": "paubox-mcp-server-production-webapp-task",
-  "taskRoleArn": "arn:aws:iam::285263271540:role/ecs-task-execution-role",
-  "executionRoleArn": "arn:aws:iam::285263271540:role/ecs-task-execution-role",
+  "taskRoleArn": "arn:aws:iam::285263271540:role/paubox-mcp-server-production-task-role",
+  "executionRoleArn": "arn:aws:iam::285263271540:role/paubox-mcp-server-production-execution-role",
   "networkMode": "awsvpc",
   "cpu": "512",
   "memory": "1024",
