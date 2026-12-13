@@ -14,6 +14,7 @@ export interface SignInConfig {
 }
 
 export const SIGN_IN_COOKIE = '__Host-paubox-mcp-sign-in'
+export const MCP_CLIENT_ID = 'paubox-mcp'
 
 // Offered only when both are set, so the code can ship before IAM and the
 // approval page are live.
@@ -33,14 +34,28 @@ export function newState(): string {
   return randomBytes(32).toString('base64url')
 }
 
+/**
+ * With `callbackUrl`, ADR-054's standard request, which non-admins can approve
+ * too; the approval page refuses it unless the URL is exactly its configured
+ * MCP callback. `client` goes either way: a page whose own flag is off (or
+ * whose Flagr is down) reads today's request from it and still issues a key.
+ */
 export function buildApprovalUrl(
   config: SignInConfig,
   client: SignInClient,
   codeChallenge: string,
   state: string,
+  callbackUrl?: string,
 ): string {
   const url = new URL(config.approvalUrl)
   url.searchParams.set('client', client)
+  if (callbackUrl) {
+    url.searchParams.set('client_id', MCP_CLIENT_ID)
+    url.searchParams.set('mcp_host', client)
+    url.searchParams.set('redirect_uri', callbackUrl)
+    url.searchParams.set('response_type', 'code')
+    url.searchParams.set('code_challenge_method', 'S256')
+  }
   url.searchParams.set('code_challenge', codeChallenge)
   url.searchParams.set('state', state)
   return url.toString()

@@ -1,11 +1,11 @@
 import { createHash } from 'crypto'
+import * as Sentry from '@sentry/nextjs'
+import { connectionsConfig, refreshConnection } from '../../../lib/iam-connections'
 import {
-  ACCESS_TOKEN_TTL_SECONDS,
   consumeRefreshToken,
   isAuthCodeConsumed,
-  issueRefreshToken,
+  issueTokens,
   markAuthCodeConsumed,
-  signAccessToken,
   verifyAuthCode,
 } from '../../../lib/oauth-jwt'
 
@@ -29,13 +29,13 @@ function errorJson(error: string, description: string, status = 400): Response {
   )
 }
 
-function tokenResponse(accessToken: string, refreshToken: string): Response {
+function tokenResponse(tokens: Awaited<ReturnType<typeof issueTokens>>): Response {
   return Response.json(
     {
-      access_token: accessToken,
+      access_token: tokens.accessToken,
       token_type: 'bearer',
-      expires_in: ACCESS_TOKEN_TTL_SECONDS,
-      refresh_token: refreshToken,
+      expires_in: tokens.expiresIn,
+      refresh_token: tokens.refreshToken,
     },
     { headers: NO_STORE_HEADERS },
   )
@@ -82,9 +82,7 @@ export async function POST(request: Request) {
 
     markAuthCodeConsumed(authCodePayload.jti)
 
-    const accessToken = await signAccessToken({ apiKey: authCodePayload.apiKey })
-    const refreshToken = await issueRefreshToken(authCodePayload.apiKey)
-    return tokenResponse(accessToken, refreshToken)
+    return tokenResponse(await issueTokens(authCodePayload.apiKey, authCodePayload.connection))
   }
 
   if (grantType === 'refresh_token') {
@@ -96,9 +94,34 @@ export async function POST(request: Request) {
       return errorJson('invalid_grant', 'Refresh token is invalid or expired', 401)
     }
 
-    const accessToken = await signAccessToken({ apiKey: creds.apiKey })
-    const newRefreshToken = await issueRefreshToken(creds.apiKey)
-    return tokenResponse(accessToken, newRefreshToken)
+    // With connection tokens off, the key alone, as before they existed.
+    const iamRefreshToken = creds.connectionRefreshToken
+    const config = iamRefreshToken ? connectionsConfig() : null
+    if (!iamRefreshToken || !config) {
+      if (!creds.apiKey) return errorJson('invalid_grant', 'Refresh token is invalid or expired', 401)
+      return tokenResponse(await issueTokens(creds.apiKey))
+    }
+
+    // Our refresh tokens are stateless, so the IAM refresh happens here, once
+    // per client refresh; never during a tool call, which would use up the
+    // single-use token the client still holds.
+    const result = await refreshConnection(config, iamRefreshToken)
+    if (!result.ok) {
+      if (result.error === 'invalid_grant') {
+        return errorJson('invalid_grant', 'Your Paubox connection was revoked or has expired. Connect again.', 401)
+      }
+      Sentry.captureMessage(result.detail, 'warning')
+      // Unless IAM's answer was lost after it committed, the refresh token is
+      // unused: keep it for the next refresh, and keep the key's tools, which
+      // never needed IAM, working meanwhile.
+      if (creds.apiKey) {
+        return tokenResponse(
+          await issueTokens(creds.apiKey, { refreshToken: iamRefreshToken, refreshExpiresAt: creds.expiresAt }),
+        )
+      }
+      return errorJson('temporarily_unavailable', 'Paubox could not refresh your connection. Try again shortly.', 503)
+    }
+    return tokenResponse(await issueTokens(creds.apiKey, result.tokens))
   }
 
   return errorJson(

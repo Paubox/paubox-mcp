@@ -18,6 +18,8 @@ import request from 'supertest'
 import { runInNewContext } from 'vm'
 import {
   ACCESS_TOKEN_TTL_SECONDS,
+  consumeRefreshToken,
+  issueTokens,
   signAccessToken,
   signAuthCode,
   verifyAccessToken,
@@ -95,6 +97,93 @@ describe('lib/oauth-jwt', () => {
     const token = await signAccessToken({ apiKey: 'ak' })
     const tampered = token.slice(0, -4) + 'XXXX'
     await expect(verifyAccessToken(tampered)).rejects.toThrow()
+  })
+})
+
+describe('issueTokens / consumeRefreshToken', () => {
+  const nowSeconds = () => Math.floor(Date.now() / 1000)
+  const decrypt = async (token: string) =>
+    (await jwtDecrypt(token, encryptionKey(), { keyManagementAlgorithms: ['dir'], contentEncryptionAlgorithms: ['A256GCM'] }))
+      .payload
+  const connection = (accessIn: number, refreshIn: number) => ({
+    accessToken: 'pbca_unit',
+    accessExpiresAt: nowSeconds() + accessIn,
+    refreshToken: 'pbcr_unit',
+    refreshExpiresAt: nowSeconds() + refreshIn,
+  })
+
+  const THIRTY_DAYS = 30 * 24 * 60 * 60
+
+  it('issues a 1-hour access token and a 30-day refresh token for a key alone', async () => {
+    const before = nowSeconds()
+    const tokens = await issueTokens('pk_key')
+    expect(tokens.expiresIn).toBe(ACCESS_TOKEN_TTL_SECONDS)
+    const refreshExp = (await decrypt(tokens.refreshToken)).exp as number
+    expect(refreshExp).toBeGreaterThanOrEqual(before + THIRTY_DAYS)
+    expect(refreshExp).toBeLessThanOrEqual(nowSeconds() + THIRTY_DAYS)
+    await expect(consumeRefreshToken(tokens.refreshToken)).resolves.toEqual({
+      apiKey: 'pk_key',
+      connectionRefreshToken: undefined,
+      expiresAt: expect.any(Number),
+    })
+  })
+
+  it('seals the connection and expires with it when it ends sooner', async () => {
+    const sealed = connection(600, 86_400)
+    const tokens = await issueTokens('pk_key', sealed)
+    expect(tokens.expiresIn).toBeGreaterThanOrEqual(599)
+    expect(tokens.expiresIn).toBeLessThanOrEqual(600)
+    const access = await verifyAccessToken(tokens.accessToken)
+    expect(access).toMatchObject({ apiKey: 'pk_key', connectionToken: 'pbca_unit' })
+    expect((await decrypt(tokens.accessToken)).exp).toBe(sealed.accessExpiresAt)
+    expect((await decrypt(tokens.refreshToken)).exp).toBe(sealed.refreshExpiresAt)
+    await expect(consumeRefreshToken(tokens.refreshToken)).resolves.toEqual({
+      apiKey: 'pk_key',
+      connectionRefreshToken: 'pbcr_unit',
+      expiresAt: expect.any(Number),
+    })
+  })
+
+  it('keeps our own lifetimes when the connection outlasts them', async () => {
+    const before = nowSeconds()
+    const tokens = await issueTokens(undefined, connection(7200, 90 * 86_400))
+    expect(tokens.expiresIn).toBe(ACCESS_TOKEN_TTL_SECONDS)
+    const refreshExp = (await decrypt(tokens.refreshToken)).exp as number
+    expect(refreshExp).toBeGreaterThanOrEqual(before + THIRTY_DAYS)
+    expect(refreshExp).toBeLessThanOrEqual(nowSeconds() + THIRTY_DAYS)
+    await expect(consumeRefreshToken(tokens.refreshToken)).resolves.toEqual({
+      apiKey: undefined,
+      connectionRefreshToken: 'pbcr_unit',
+      expiresAt: expect.any(Number),
+    })
+  })
+
+  it('keeps a connection\'s refresh token alone, with its expiry, beside a key', async () => {
+    const refreshExpiresAt = nowSeconds() + 86_400
+    const tokens = await issueTokens('pk_key', { refreshToken: 'pbcr_kept', refreshExpiresAt })
+    expect(tokens.expiresIn).toBe(ACCESS_TOKEN_TTL_SECONDS)
+    const access = await verifyAccessToken(tokens.accessToken)
+    expect(access.apiKey).toBe('pk_key')
+    expect(access.connectionToken).toBeUndefined()
+    await expect(consumeRefreshToken(tokens.refreshToken)).resolves.toEqual({
+      apiKey: 'pk_key',
+      connectionRefreshToken: 'pbcr_kept',
+      expiresAt: refreshExpiresAt,
+    })
+  })
+
+  it('never answers a negative expires_in when the connection has already lapsed', async () => {
+    const tokens = await issueTokens('pk_key', connection(-30, -30))
+    expect(tokens.expiresIn).toBe(0)
+    await expect(verifyAccessToken(tokens.accessToken)).rejects.toThrow()
+  })
+
+  it('refuses a refresh token that carries neither a key nor a connection', async () => {
+    const empty = await new EncryptJWT({ type: 'refresh_token' })
+      .setProtectedHeader({ alg: 'dir', enc: 'A256GCM' })
+      .setExpirationTime('1h')
+      .encrypt(encryptionKey())
+    await expect(consumeRefreshToken(empty)).resolves.toBeNull()
   })
 })
 

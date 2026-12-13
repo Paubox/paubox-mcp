@@ -103,6 +103,28 @@ describe('buildApprovalUrl', () => {
       state: 'state-value',
     })
   })
+
+  it('sends ADR-054\'s standard request, naming our callback, beside today\'s client when given one', () => {
+    const url = new URL(
+      buildApprovalUrl(
+        { approvalUrl: 'https://next.paubox.com/mcp/approval', iamUrl: 'https://iam' },
+        'local',
+        'challenge-value',
+        'state-value',
+        'https://mcp.paubox.com/oauth/callback',
+      ),
+    )
+    expect(Object.fromEntries(url.searchParams)).toEqual({
+      client: 'local',
+      client_id: 'paubox-mcp',
+      mcp_host: 'local',
+      redirect_uri: 'https://mcp.paubox.com/oauth/callback',
+      response_type: 'code',
+      code_challenge_method: 'S256',
+      code_challenge: 'challenge-value',
+      state: 'state-value',
+    })
+  })
 })
 
 describe('signInCookie', () => {

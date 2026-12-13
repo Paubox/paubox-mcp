@@ -1,6 +1,7 @@
 import { type NextRequest } from 'next/server'
 import { sealSignIn, signAuthCode, SIGN_IN_TTL_SECONDS } from '../../../lib/oauth-jwt'
 import { getPublicOrigin } from '../../../lib/origin'
+import { connectionsConfig } from '../../../lib/iam-connections'
 import { checkPauboxCredentials } from '../../../lib/paubox-credentials'
 import {
   buildApprovalUrl,
@@ -333,6 +334,7 @@ export async function POST(request: NextRequest) {
           ALLOWED_REDIRECT_URIS.get(redirectUri) ?? 'local',
           pkce.challenge,
           signInState,
+          connectionsConfig() ? `${issuer}/oauth/callback` : undefined,
         ),
         'Set-Cookie': signInCookie(cookie, SIGN_IN_TTL_SECONDS),
         'Cache-Control': 'no-store',

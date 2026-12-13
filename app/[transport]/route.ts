@@ -60,6 +60,9 @@ type FeedbackToolInput = {
 
 type RequestCredentials = {
   apiKey?: string
+  // The connection's pbca_ token (ADR-054), for a tool to send as
+  // `Authorization: Bearer` to a service that accepts connection tokens.
+  connectionToken?: string
 }
 
 const credentialsStorage = new AsyncLocalStorage<RequestCredentials>()
@@ -71,6 +74,7 @@ function resolveCredentials() {
   const stored = credentialsStorage.getStore()
   return {
     apiKey: stored?.apiKey || '',
+    connectionToken: stored?.connectionToken,
   }
 }
 
@@ -2047,7 +2051,7 @@ async function extractCredentials(req: Request): Promise<ExtractedCredentials> {
   if (bearerMatch) {
     try {
       const payload = await verifyAccessToken(bearerMatch[1])
-      return { kind: 'ok', creds: { apiKey: payload.apiKey } }
+      return { kind: 'ok', creds: { apiKey: payload.apiKey, connectionToken: payload.connectionToken } }
     } catch {
       // A Bearer token WAS presented but failed verification (expired,
       // tampered, wrong signing key). RFC 6750 §3.1 calls for 401 with

@@ -1,22 +1,37 @@
 import { createHash, randomUUID } from 'crypto'
 import { EncryptJWT, jwtDecrypt } from 'jose'
 
+/**
+ * An IAM connection's tokens (ADR-054 §8), sealed inside our own so the MCP
+ * client never sees them. Expiries are epoch seconds.
+ */
+export interface ConnectionTokens {
+  accessToken: string
+  accessExpiresAt: number
+  refreshToken: string
+  refreshExpiresAt: number
+}
+
 export interface AuthCodePayload {
   type: 'auth_code'
   jti: string
-  apiKey: string
+  apiKey?: string
+  connection?: ConnectionTokens
   codeChallenge: string
   redirectUri: string
 }
 
 export interface AccessTokenPayload {
   type: 'access_token'
-  apiKey: string
+  apiKey?: string
+  /** The connection's `pbca_` access token. */
+  connectionToken?: string
 }
 
 export const ACCESS_TOKEN_TTL_SECONDS = 60 * 60 // 1 hour
 const REFRESH_TOKEN_TTL_SECONDS = 30 * 24 * 60 * 60 // 30 days
 const CONSUMED_CODE_TTL_SECONDS = 600 // 10 min (> auth code 5m exp + slack)
+const nowSeconds = () => Math.floor(Date.now() / 1000)
 
 // SHA-256 always emits 32 bytes, so jose's A256GCM key-length requirement
 // is satisfied for any non-empty JWT_SECRET — but operator entropy is the
@@ -70,13 +85,14 @@ export async function verifyAuthCode(token: string): Promise<AuthCodePayload> {
 // (Sentry capture, HAR exports, MCP client debug logs, etc.). The 1h
 // `exp` bounds the JWT itself; encryption bounds the embedded credential.
 export async function signAccessToken(
-  payload: Omit<AccessTokenPayload, 'type'>
+  payload: Omit<AccessTokenPayload, 'type'>,
+  expiresAt = nowSeconds() + ACCESS_TOKEN_TTL_SECONDS,
 ): Promise<string> {
   return new EncryptJWT({ ...payload, type: 'access_token' } as Record<string, unknown>)
     .setProtectedHeader({ alg: 'dir', enc: 'A256GCM' })
     .setJti(randomUUID())
     .setIssuedAt()
-    .setExpirationTime(`${ACCESS_TOKEN_TTL_SECONDS}s`)
+    .setExpirationTime(expiresAt)
     .encrypt(getEncryptionKey())
 }
 
@@ -154,27 +170,54 @@ export function markAuthCodeConsumed(jti: string, ttlSeconds = CONSUMED_CODE_TTL
 // verify them without a shared store, which is required when running multiple
 // ECS tasks. The trade-off vs opaque tokens is that individual refresh tokens
 // cannot be revoked before expiry; users can revoke access by rotating their
-// Paubox API key.
-export async function issueRefreshToken(apiKey: string): Promise<string> {
-  return new EncryptJWT({ apiKey, type: 'refresh_token' } as Record<string, unknown>)
-    .setProtectedHeader({ alg: 'dir', enc: 'A256GCM' })
-    .setJti(randomUUID())
-    .setIssuedAt()
-    .setExpirationTime(`${REFRESH_TOKEN_TTL_SECONDS}s`)
-    .encrypt(getEncryptionKey())
+// Paubox API key, or a connection in Connected Apps.
+export interface RefreshCredentials {
+  apiKey?: string
+  /** The connection's single-use `pbcr_` refresh token. */
+  connectionRefreshToken?: string
+  /** This refresh token's own expiry, epoch seconds. */
+  expiresAt: number
 }
 
-export async function consumeRefreshToken(token: string): Promise<{ apiKey: string } | null> {
+/**
+ * Our access and refresh tokens, which never outlive the IAM tokens sealed
+ * inside them. A connection without its access token keeps only its refresh
+ * token, for the next refresh.
+ */
+export async function issueTokens(
+  apiKey: string | undefined,
+  connection?: Partial<ConnectionTokens> & Pick<ConnectionTokens, 'refreshToken' | 'refreshExpiresAt'>,
+): Promise<{ accessToken: string; refreshToken: string; expiresIn: number }> {
+  const now = nowSeconds()
+  const accessExpiresAt = Math.min(now + ACCESS_TOKEN_TTL_SECONDS, connection?.accessExpiresAt ?? Infinity)
+  const refreshExpiresAt = Math.min(now + REFRESH_TOKEN_TTL_SECONDS, connection?.refreshExpiresAt ?? Infinity)
+  const refresh: Omit<RefreshCredentials, 'expiresAt'> = { apiKey, connectionRefreshToken: connection?.refreshToken }
+  return {
+    accessToken: await signAccessToken({ apiKey, connectionToken: connection?.accessToken }, accessExpiresAt),
+    refreshToken: await new EncryptJWT({ ...refresh, type: 'refresh_token' } as Record<string, unknown>)
+      .setProtectedHeader({ alg: 'dir', enc: 'A256GCM' })
+      .setJti(randomUUID())
+      .setIssuedAt()
+      .setExpirationTime(refreshExpiresAt)
+      .encrypt(getEncryptionKey()),
+    expiresIn: Math.max(0, accessExpiresAt - now),
+  }
+}
+
+export async function consumeRefreshToken(token: string): Promise<RefreshCredentials | null> {
   try {
     const { payload } = await jwtDecrypt(token, getEncryptionKey(), {
       keyManagementAlgorithms: ['dir'],
       contentEncryptionAlgorithms: ['A256GCM'],
     })
     if (payload.type !== 'refresh_token') return null
-    // Older tokens may still carry an apiUser claim; only apiKey is
-    // validated and read so they keep working.
-    if (typeof payload.apiKey !== 'string') return null
-    return { apiKey: payload.apiKey }
+    // Older tokens may still carry an apiUser claim; only apiKey and the
+    // connection are read so they keep working.
+    const apiKey = typeof payload.apiKey === 'string' ? payload.apiKey : undefined
+    const connectionRefreshToken =
+      typeof payload.connectionRefreshToken === 'string' ? payload.connectionRefreshToken : undefined
+    if (!apiKey && !connectionRefreshToken) return null
+    return { apiKey, connectionRefreshToken, expiresAt: payload.exp as number }
   } catch {
     return null
   }

@@ -1,3 +1,4 @@
+import { connectionsConfig } from '../../../lib/iam-connections'
 import { getPublicOrigin } from '../../../lib/origin'
 
 export async function GET(request: Request) {
@@ -14,6 +15,10 @@ export async function GET(request: Request) {
       code_challenge_methods_supported: ['S256'],
       token_endpoint_auth_methods_supported: ['none'],
       authorization_response_iss_parameter_supported: true,
+      ...(connectionsConfig() && {
+        revocation_endpoint: `${origin}/oauth/revoke`,
+        revocation_endpoint_auth_methods_supported: ['none'],
+      }),
     },
     { headers: { 'Cache-Control': 'public, max-age=3600' } }
   )
