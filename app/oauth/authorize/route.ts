@@ -1,5 +1,6 @@
 import { type NextRequest } from 'next/server'
 import { sealSignIn, signAuthCode, SIGN_IN_TTL_SECONDS } from '../../../lib/oauth-jwt'
+import { redirectToClient } from '../../../lib/client-redirect'
 import { getPublicOrigin } from '../../../lib/origin'
 import { checkPauboxCredentials } from '../../../lib/paubox-credentials'
 import {
@@ -9,6 +10,7 @@ import {
   signInConfig,
   signInCookie,
   type SignInClient,
+  type SignInConfig,
 } from '../../../lib/paubox-sign-in'
 
 // Exact matches only: /register accepts any client, so a pattern here would let
@@ -169,16 +171,6 @@ function renderForm(p: FormParams): Response {
       transition: background 0.15s;
     }
     .btn-save:hover { background: #0247DC; }
-    .btn-sign-in { width: 100%; padding: 12px; font-size: 15px; }
-    .divider {
-      display: flex;
-      align-items: center;
-      gap: 12px;
-      margin: 24px 0;
-      font-size: 13px;
-      color: #888;
-    }
-    .divider::before, .divider::after { content: ''; flex: 1; border-top: 1px solid #E5E7EB; }
   </style>
 </head>
 <body>
@@ -189,13 +181,6 @@ function renderForm(p: FormParams): Response {
     </div>
 
     ${p.error ? `<div class="error-banner">${escapeHtml(p.error)}</div>` : ''}
-
-    ${signInConfig() ? `<form method="POST" action="/oauth/authorize">
-      ${hidden}
-      <input type="hidden" name="method" value="sign_in">
-      <button type="submit" class="btn-save btn-sign-in">Sign In with Paubox</button>
-    </form>
-    <div class="divider">Or use an API key</div>` : ''}
 
     <form method="POST" action="/oauth/authorize">
       ${hidden}
@@ -246,6 +231,27 @@ function renderForm(p: FormParams): Response {
   })
 }
 
+async function startSignIn(
+  config: SignInConfig,
+  redirectUri: string,
+  clientState: string,
+  codeChallenge: string,
+): Promise<Response> {
+  const pkce = newPkcePair()
+  const signInState = newState()
+  const client = ALLOWED_REDIRECT_URIS.get(redirectUri) ?? 'local'
+  const cookie = await sealSignIn({ verifier: pkce.verifier, state: signInState, redirectUri, clientState, codeChallenge, client })
+  // ponytail: one cookie per browser, so a second concurrent sign-in replaces the first.
+  return new Response(null, {
+    status: 302,
+    headers: {
+      Location: buildApprovalUrl(config, client, pkce.challenge, signInState),
+      'Set-Cookie': signInCookie(cookie, SIGN_IN_TTL_SECONDS),
+      'Cache-Control': 'no-store',
+    },
+  })
+}
+
 export async function GET(request: NextRequest) {
   const { searchParams } = new URL(request.url)
 
@@ -267,10 +273,15 @@ export async function GET(request: NextRequest) {
     return new Response('invalid_request', { status: 400 })
   }
 
+  const state = searchParams.get('state') ?? ''
+  // The approval page on next.paubox.com is the consent screen, so no page of ours sits before it.
+  const config = signInConfig()
+  if (config) return startSignIn(config, redirectUri, state, codeChallenge)
+
   return renderForm({
     clientId: searchParams.get('client_id') ?? '',
     redirectUri,
-    state: searchParams.get('state') ?? '',
+    state,
     codeChallenge,
     codeChallengeMethod,
     responseType,
@@ -308,37 +319,8 @@ export async function POST(request: NextRequest) {
     return new Response('invalid_request', { status: 400 })
   }
 
-  if (formData.get('method') === 'sign_in') {
-    // Only our own button may start sign-in, so another site can't skip this
-    // page and drop the user straight onto the approval page.
-    const site = request.headers.get('sec-fetch-site')
-    if (site && site !== 'same-origin') return new Response('invalid_request', { status: 403 })
-    const config = signInConfig()
-    if (!config) return new Response('sign_in_unavailable', { status: 400 })
-    const pkce = newPkcePair()
-    const signInState = newState()
-    const cookie = await sealSignIn({
-      verifier: pkce.verifier,
-      state: signInState,
-      redirectUri,
-      clientState: state,
-      codeChallenge,
-    })
-    // ponytail: one cookie per browser, so a second concurrent sign-in replaces the first.
-    return new Response(null, {
-      status: 302,
-      headers: {
-        Location: buildApprovalUrl(
-          config,
-          ALLOWED_REDIRECT_URIS.get(redirectUri) ?? 'local',
-          pkce.challenge,
-          signInState,
-        ),
-        'Set-Cookie': signInCookie(cookie, SIGN_IN_TTL_SECONDS),
-        'Cache-Control': 'no-store',
-      },
-    })
-  }
+  // Where sign-in is configured, a pasted key is refused even when posted directly.
+  if (signInConfig()) return new Response('sign_in_required', { status: 400 })
 
   if (!apiKey) {
     return renderForm({
@@ -365,5 +347,5 @@ export async function POST(request: NextRequest) {
   if (state) callbackUrl.searchParams.set('state', state)
   callbackUrl.searchParams.set('iss', issuer)
 
-  return Response.redirect(callbackUrl.toString(), 302)
+  return redirectToClient(callbackUrl, ALLOWED_REDIRECT_URIS.get(redirectUri))
 }

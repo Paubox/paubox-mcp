@@ -1,5 +1,5 @@
 import { createHash, randomUUID } from 'crypto'
-import { EncryptJWT, jwtDecrypt } from 'jose'
+import { compactDecrypt, EncryptJWT, jwtDecrypt } from 'jose'
 
 export interface AuthCodePayload {
   type: 'auth_code'
@@ -7,11 +7,15 @@ export interface AuthCodePayload {
   apiKey: string
   codeChallenge: string
   redirectUri: string
+  /** Scopes read at sign-in, kept if IAM can't answer at the exchange; `[]` when unread. Absent for a pasted key. */
+  scopes?: string[]
 }
 
 export interface AccessTokenPayload {
   type: 'access_token'
   apiKey: string
+  /** The key's scopes from IAM when the token was issued; absent when unknown. */
+  scopes?: string[]
 }
 
 export const ACCESS_TOKEN_TTL_SECONDS = 60 * 60 // 1 hour
@@ -100,6 +104,8 @@ export interface SignInFlow {
   clientState: string
   /** The MCP client's PKCE challenge, bound into the auth code we issue. */
   codeChallenge: string
+  /** The client the callback maps to (claude, chatgpt, ...), named on the page after an app-link callback. */
+  client?: string
 }
 
 export const SIGN_IN_TTL_SECONDS = 10 * 60
@@ -152,11 +158,12 @@ export function markAuthCodeConsumed(jti: string, ttlSeconds = CONSUMED_CODE_TTL
 // Refresh tokens are JWEs (same encryption as access tokens) with credentials
 // embedded and a 30-day TTL. This makes them stateless — any instance can
 // verify them without a shared store, which is required when running multiple
-// ECS tasks. The trade-off vs opaque tokens is that individual refresh tokens
-// cannot be revoked before expiry; users can revoke access by rotating their
-// Paubox API key.
-export async function issueRefreshToken(apiKey: string): Promise<string> {
-  return new EncryptJWT({ apiKey, type: 'refresh_token' } as Record<string, unknown>)
+// ECS tasks. A token itself can't be revoked; revoking the key it holds (in
+// Settings, or through /oauth/revoke) ends the connection, because every
+// refresh asks IAM about the key.
+// `scopes` carries the key's last known scopes to the next refresh, which keeps them when IAM can't answer.
+export async function issueRefreshToken(apiKey: string, scopes?: string[]): Promise<string> {
+  return new EncryptJWT({ apiKey, scopes, type: 'refresh_token' } as Record<string, unknown>)
     .setProtectedHeader({ alg: 'dir', enc: 'A256GCM' })
     .setJti(randomUUID())
     .setIssuedAt()
@@ -164,7 +171,7 @@ export async function issueRefreshToken(apiKey: string): Promise<string> {
     .encrypt(getEncryptionKey())
 }
 
-export async function consumeRefreshToken(token: string): Promise<{ apiKey: string } | null> {
+export async function consumeRefreshToken(token: string): Promise<{ apiKey: string; scopes?: string[] } | null> {
   try {
     const { payload } = await jwtDecrypt(token, getEncryptionKey(), {
       keyManagementAlgorithms: ['dir'],
@@ -174,7 +181,26 @@ export async function consumeRefreshToken(token: string): Promise<{ apiKey: stri
     // Older tokens may still carry an apiUser claim; only apiKey is
     // validated and read so they keep working.
     if (typeof payload.apiKey !== 'string') return null
-    return { apiKey: payload.apiKey }
+    const scopes = Array.isArray(payload.scopes) ? payload.scopes.filter((s): s is string => typeof s === 'string') : undefined
+    return { apiKey: payload.apiKey, scopes }
+  } catch {
+    return null
+  }
+}
+
+/**
+ * The API key inside one of our access or refresh tokens, expired or not, or null
+ * for anything else. Only for revocation, which can only take access away.
+ */
+export async function keyInToken(token: string): Promise<string | null> {
+  try {
+    const { plaintext } = await compactDecrypt(token, getEncryptionKey(), {
+      keyManagementAlgorithms: ['dir'],
+      contentEncryptionAlgorithms: ['A256GCM'],
+    })
+    const payload = JSON.parse(new TextDecoder().decode(plaintext))
+    const ours = payload?.type === 'access_token' || payload?.type === 'refresh_token'
+    return ours && typeof payload.apiKey === 'string' ? payload.apiKey : null
   } catch {
     return null
   }

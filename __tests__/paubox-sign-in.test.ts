@@ -14,6 +14,7 @@ import { EncryptJWT } from 'jose'
 import { openSignIn, sealSignIn, signAuthCode, type SignInFlow } from '../lib/oauth-jwt'
 import {
   buildApprovalUrl,
+  checkSignInEnv,
   newPkcePair,
   redeemGrant,
   signInConfig,
@@ -73,6 +74,26 @@ describe('signInConfig', () => {
       approvalUrl: 'https://next.paubox.com/mcp/approval',
       iamUrl: 'https://iam.prod.paubox.net',
     })
+  })
+})
+
+describe('checkSignInEnv', () => {
+  const APPROVAL = 'https://next.paubox.com/mcp/approval'
+  const IAM = 'https://iam.prod.paubox.net'
+
+  it.each([
+    ['both', { PAUBOX_SIGN_IN_APPROVAL_URL: APPROVAL, PAUBOX_IAM_URL: IAM }],
+    ['neither', {}],
+  ])('accepts %s', (_label: string, env: NodeJS.ProcessEnv) => {
+    expect(() => checkSignInEnv(env)).not.toThrow()
+  })
+
+  it.each([
+    ['the approval URL', { PAUBOX_SIGN_IN_APPROVAL_URL: APPROVAL }],
+    ['the IAM URL', { PAUBOX_IAM_URL: IAM }],
+    ['the IAM URL, with an empty approval URL', { PAUBOX_SIGN_IN_APPROVAL_URL: '', PAUBOX_IAM_URL: IAM }],
+  ])('refuses %s alone, which would bring back the key form without key checks', (_label: string, env: NodeJS.ProcessEnv) => {
+    expect(() => checkSignInEnv(env)).toThrow('Set both PAUBOX_SIGN_IN_APPROVAL_URL and PAUBOX_IAM_URL, or neither')
   })
 })
 

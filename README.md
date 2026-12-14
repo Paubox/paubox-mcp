@@ -20,7 +20,7 @@ This MCP server enables AI assistants to send secure, HIPAA-compliant emails thr
 
 ## For Paubox Customers
 
-You don't host or clone anything to use Paubox MCP — Paubox runs the server at `https://mcp.paubox.com/mcp`. Add it as a connector in your AI client, then click **Sign In with Paubox** and approve the connection in your Paubox account. Paubox creates an API key for that connection, so you don't need to copy one. You can also paste an existing API key instead. See [Connecting to AI Assistants](#connecting-to-ai-assistants) below for client-specific setup.
+You don't host or clone anything to use Paubox MCP — Paubox runs the server at `https://mcp.paubox.com/mcp`. Add it as a connector in your AI client, then sign in to Paubox and approve the connection. Paubox creates an API key for that connection, so you don't need to copy one. See [Connecting to AI Assistants](#connecting-to-ai-assistants) below for client-specific setup.
 
 The rest of this README covers self-hosting and local development.
 
@@ -75,11 +75,11 @@ Available Paubox components include:
 The API key is set on the connection, never passed in a tool call, so it doesn't travel through the AI model's context. There are two ways to provide it on the hosted server, in resolution priority order:
 
 - **Custom connector headers** (highest priority): Set `x-paubox-api-key` as a custom request header on the connector. Some MCP clients expose this in Advanced Settings when adding a custom connector.
-- **OAuth (recommended)**: Add the connector URL and a "Configure Paubox" page opens. Click **Sign In with Paubox** to approve the connection in your Paubox account, or paste an existing key under **Or use an API key**. Either way, the client stores a short-lived encrypted Bearer token and sends it on every future request. A pasted key is checked against the Paubox API when you submit the form, so typos or expired keys are caught immediately.
+- **OAuth (recommended)**: Add the connector URL and connect. Your browser goes straight to Paubox, where you sign in and approve the connection. The client stores a short-lived encrypted Bearer token and sends it on every future request. The hosted server no longer accepts a pasted API key; to use a key you already have, set the `x-paubox-api-key` header or use the `@paubox/mcp` npm package.
 
 #### Sign In with Paubox
 
-1. On the "Configure Paubox" page (`https://mcp.paubox.com/oauth/authorize`), click **Sign In with Paubox**. Sign in to Paubox if you aren't already.
+1. Connect from your AI client. Your browser opens Paubox's approval page; sign in to Paubox if you aren't already.
 2. On the approval page (`https://next.paubox.com/mcp/approval`), choose what the connection can do:
    - **Account**: shown only if you have more than one account
    - **Scopes**: any of Email API, Marketing and Forms. Full access is never granted.
@@ -88,7 +88,11 @@ The API key is set on the connection, never passed in a tool call, so it doesn't
 
 Only an admin of the account can approve. Other users are told to ask an admin.
 
-Each approval creates a new API key named like "Claude (MCP), connected Dec 9, 2026 by Pat Lee". You can see and delete it in [Settings › API Keys](https://next.paubox.com/settings/api_keys); deleting it revokes that connection's access. Reconnecting creates another key and doesn't replace the old one, so delete keys you no longer use.
+Each approval creates an authorized app: an API key for that connection, with the scopes and domain you approved. Authorized apps are listed under [Settings › Authorized Apps](https://next.paubox.com/settings/authorized_apps), not on the API Keys page; **Revoke** there ends that connection's access. Reconnecting creates another one and doesn't replace the old one, so revoke the ones you no longer use.
+
+- **Tools follow the scopes you approved.** A connection lists exactly the tools its approved scopes cover: Email API lists the email, domain, receiving, paubox.toml and webhook tools; Marketing lists the marketing tools; Forms lists the forms management and webhook tools. If Paubox can't say which scopes you approved when you connect, the connection starts with only the tools that need no key, and the rest appear at the next refresh, within an hour. Adding and deleting a sending domain need a full-access key, which sign-in never grants. `get_form`, `submit_form` and `submit_feedback` are always listed. A key set with the `x-paubox-api-key` header, or given to the stdio package, lists every tool.
+- **Disconnecting can revoke the key.** If your client revokes its token when it disconnects (at `/oauth/revoke`, advertised as `revocation_endpoint`), the server asks Paubox to revoke that connection and delete its key.
+- **A deleted key ends the connection.** Access tokens last an hour, and each refresh checks the key with Paubox; once it's deleted, the client is asked to sign in again. If Paubox can't be reached, the refresh still succeeds with the scopes the connection already had, and the check runs at the next one.
 
 Sign-in works with claude.ai, Claude Desktop, ChatGPT, Cursor and Claude Code when it connects to the hosted server (`claude mcp add --transport http paubox https://mcp.paubox.com/mcp`).
 
@@ -96,8 +100,8 @@ Sign-in works with claude.ai, Claude Desktop, ChatGPT, Cursor and Claude Code wh
 
 1. Go to [claude.ai](https://claude.ai) and open **Settings → Connectors**
 2. Click **Add custom connector**, name it Paubox, enter URL `https://mcp.paubox.com/mcp` and click **Add**
-3. Click **Connect** on the new connector. A "Configure Paubox" page opens.
-4. Click **Sign In with Paubox** and approve the connection (see [Sign In with Paubox](#sign-in-with-paubox)). Or, under **Or use an API key**, paste your key and click **Save**.
+3. Click **Connect** on the new connector. Paubox's approval page opens.
+4. Sign in to Paubox and approve the connection (see [Sign In with Paubox](#sign-in-with-paubox)).
 
 Claude stores the resulting token securely and sends it automatically on every request. You never need to include credentials in your prompts.
 
@@ -129,7 +133,7 @@ Claude Code spawns the package locally and injects the API key as an environment
 }
 ```
 
-4. Save the file. Claude Desktop opens a browser window to the "Configure Paubox" page, where you click **Sign In with Paubox** or paste an API key.
+4. Save the file. Claude Desktop opens a browser window to Paubox's approval page, where you sign in and approve the connection.
 
 #### Cursor (for local testing)
 
@@ -346,7 +350,15 @@ That docs page was wrong about the auth header. Send Paubox feedback about it.
 `tools.json` is the manifest of every tool this server exposes. A test in
 `__tests__/mcp-server.test.ts` calls `tools/list` and asserts the live set
 matches it exactly, so adding or removing a tool fails CI until the manifest is
-updated in the same change.
+updated in the same change. That test connects with the `x-paubox-api-key`
+header, which carries no scopes, so it sees the full set; a signed-in
+connection lists only the tools its key's scopes allow.
+
+A new tool also needs a scope rule in `TOOL_SCOPES` (`lib/tool-scopes.ts`):
+the scopes any one of which can use it, or none for a credential-free tool.
+Registration throws for a tool with no rule, and
+`__tests__/authorized-app-keys.test.ts` checks the table names exactly the
+tools in `tools.json`.
 
 A new tool also needs an entry in `TOOL_ANNOTATIONS` (`src/tool-annotations.ts`).
 Registration throws for a tool with no entry, so the server won't start and
@@ -383,7 +395,7 @@ cp .env.example .env.local
 |----------|----------|-------------|
 | `JWT_SECRET` | Yes | Signing secret for OAuth tokens. Generate with: `openssl rand -base64 32` |
 | `PAUBOX_API_BASE_URL` | No | Paubox API base. Defaults to `https://api.paubox.com`. See [Pointing at Another Paubox Environment](#pointing-at-another-paubox-environment). |
-| `PAUBOX_SIGN_IN_APPROVAL_URL` | No | The approval page on next.paubox.com (`https://next.paubox.com/mcp/approval` in production). When this and `PAUBOX_IAM_URL` are both set, the authorize page offers **Sign In with Paubox** above the API key form; otherwise it shows only the key form. |
+| `PAUBOX_SIGN_IN_APPROVAL_URL` | No | The approval page on next.paubox.com (`https://next.paubox.com/mcp/approval` in production). When this and `PAUBOX_IAM_URL` are both set, `/oauth/authorize` sends the browser straight to the approval page and refuses a pasted key; otherwise it shows a paste-a-key form (local development). |
 | `PAUBOX_IAM_URL` | No | IAM base URL, where the sign-in code is redeemed for a new API key. Needs AWS credentials in the Paubox AWS account (the ECS task role in production). |
 | `PAUBOX_API_KEY` | No | Local-dev fallback. Honored only when `NODE_ENV !== 'production'` and no OAuth token or `x-paubox-*` headers are present. Deliberately ignored in production to prevent cross-user credential bleed. |
 | `PAUBOX_FEEDBACK_API_KEY` | For feedback | API key of the account that sends agent feedback emails. Without all three `PAUBOX_FEEDBACK_*` variables, `/api/feedback` and `submit_feedback` answer "unavailable" instead of dropping feedback. |

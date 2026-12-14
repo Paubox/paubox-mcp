@@ -15,7 +15,6 @@ process.env.PAUBOX_API_KEY = 'test-key'
 import { createHash, randomUUID } from 'crypto'
 import { EncryptJWT, jwtDecrypt } from 'jose'
 import request from 'supertest'
-import { runInNewContext } from 'vm'
 import {
   ACCESS_TOKEN_TTL_SECONDS,
   signAccessToken,
@@ -23,7 +22,7 @@ import {
   verifyAccessToken,
   verifyAuthCode,
 } from '../lib/oauth-jwt'
-import { createTestServer, closeTestServer, TestServer } from './test-helpers'
+import { cancelTarget, createTestServer, closeTestServer, TestServer } from './test-helpers'
 
 let testServer: TestServer
 
@@ -332,16 +331,6 @@ async function metadataIssuer(headers: Record<string, string> = {}): Promise<str
   return JSON.parse(res.text).issuer
 }
 
-// Runs the form's inline Cancel handler against a stub window and returns where
-// it would send the browser.
-function cancelTarget(html: string): URL {
-  const start = html.indexOf('<script>') + '<script>'.length
-  const script = html.slice(start, html.indexOf('</script>', start))
-  const window = { location: { href: '' } }
-  runInNewContext(`${script}\nhandleCancel()`, { window, URL })
-  return new URL(window.location.href)
-}
-
 function approve(redirectUri: string, headers: Record<string, string> = {}) {
   return request(testServer.baseUrl)
     .post('/oauth/authorize')
@@ -438,11 +427,17 @@ describe('/oauth/authorize — ChatGPT, Cursor and Claude desktop callbacks', ()
     ['ChatGPT', CHATGPT_REDIRECT],
     ['Cursor', CURSOR_REDIRECT],
     ['Claude Code in the desktop app', CLAUDE_DESKTOP_REDIRECT],
-  ])('redirects the code and iss to %s, and the code redeems for a token there', async (_client: string, redirectUri: string) => {
+  ])('sends the code and iss to %s, and the code redeems for a token there', async (_client: string, redirectUri: string) => {
     const res = await approve(redirectUri)
 
-    expect(res.status).toBe(302)
-    const callback = new URL(res.headers['location'] as string)
+    // An https callback gets a 302; the claude:// app link gets a page that opens it.
+    const appLink = redirectUri.startsWith('claude:')
+    expect(res.status).toBe(appLink ? 200 : 302)
+    const callback = new URL(
+      appLink
+        ? JSON.parse(/window\.location\.href = (.+?)<\/script>/.exec(res.text)![1])
+        : (res.headers['location'] as string),
+    )
     // origin is "null" for a custom scheme such as claude://
     expect(`${callback.protocol}//${callback.host}${callback.pathname}`).toBe(redirectUri)
     expect(callback.searchParams.get('iss')).toBe(await metadataIssuer())

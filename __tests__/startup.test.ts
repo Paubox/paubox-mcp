@@ -27,4 +27,14 @@ describe('server startup', () => {
     expect(code).toBe(1)
     expect(output).toContain('PAUBOX_API_BASE_URL must be an https URL with no query or fragment: htps://api.paubox.com')
   }, BOOT_TIMEOUT_MS + 5_000)
+
+  it('exits before serving anything when only one of the sign-in URLs is set', async () => {
+    const { code, output } = await bootStandaloneServer({
+      PAUBOX_SIGN_IN_APPROVAL_URL: '',
+      PAUBOX_IAM_URL: 'https://iam.prod.paubox.net',
+    })
+
+    expect(code).toBe(1)
+    expect(output).toContain('Set both PAUBOX_SIGN_IN_APPROVAL_URL and PAUBOX_IAM_URL, or neither')
+  }, BOOT_TIMEOUT_MS + 5_000)
 })

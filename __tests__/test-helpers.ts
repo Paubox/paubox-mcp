@@ -1,6 +1,7 @@
 import next from 'next';
 import http from 'http';
 import type { AddressInfo } from 'net';
+import { runInNewContext } from 'vm';
 
 // Standard auth headers for tests that need transport-level auth but aren't
 // testing credential resolution specifically. The API key alone
@@ -52,3 +53,13 @@ export async function closeTestServer(testServer: TestServer): Promise<void> {
     await testServer.app.close();
   }
 } 
+
+// Runs the form's inline Cancel handler against a stub window and returns where
+// it would send the browser.
+export function cancelTarget(html: string): URL {
+  const start = html.indexOf('<script>') + '<script>'.length
+  const script = html.slice(start, html.indexOf('</script>', start))
+  const window = { location: { href: '' } }
+  runInNewContext(`${script}\nhandleCancel()`, { window, URL })
+  return new URL(window.location.href)
+}

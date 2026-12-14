@@ -4,8 +4,11 @@ export async function register() {
   if (process.env.NEXT_RUNTIME === 'nodejs') {
     await import('./sentry.server.config');
     // Routes load lib/ on their first request, and Next keeps serving when
-    // register() throws, so a malformed PAUBOX_API_BASE_URL must exit here.
-    await import('./lib/paubox-api').catch((err) => {
+    // register() throws, so bad config (PAUBOX_API_BASE_URL, half of sign-in) must exit here.
+    await Promise.all([
+      import('./lib/paubox-api'),
+      import('./lib/paubox-sign-in').then((m) => m.checkSignInEnv()),
+    ]).catch((err) => {
       console.error(err);
       process.exit(1);
     });
