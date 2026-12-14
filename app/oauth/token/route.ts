@@ -44,14 +44,14 @@ function tokenResponse(accessToken: string, refreshToken: string): Response {
 
 // ADR-054 §6: every grant asks IAM about the key, so a revoked app signs in
 // again and its token lists only the tools its scopes can use.
-async function issueTokens(apiKey: string): Promise<Response> {
+async function issueTokens(apiKey: string, lastScopes?: string[]): Promise<Response> {
   const check = await checkApiKey(apiKey)
   if (check.kind === 'revoked') {
     return errorJson('invalid_grant', 'The Paubox API key for this connection was revoked or deleted. Connect again.', 401)
   }
-  // When IAM can't say, the token carries no scopes: every tool is listed, and each service still checks the key.
-  const scopes = check.kind === 'live' ? { scopes: check.scopes } : {}
-  return tokenResponse(await signAccessToken({ apiKey, ...scopes }), await issueRefreshToken(apiKey))
+  // When IAM can't say, keep the scopes the connection already had, so its tool list holds steady.
+  const scopes = check.kind === 'live' ? check.scopes : lastScopes
+  return tokenResponse(await signAccessToken({ apiKey, scopes }), await issueRefreshToken(apiKey, scopes))
 }
 
 export async function POST(request: Request) {
@@ -107,7 +107,7 @@ export async function POST(request: Request) {
       return errorJson('invalid_grant', 'Refresh token is invalid or expired', 401)
     }
 
-    return issueTokens(creds.apiKey)
+    return issueTokens(creds.apiKey, creds.scopes)
   }
 
   return errorJson(

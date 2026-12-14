@@ -11,7 +11,7 @@ import { EncryptJWT } from 'jose'
 import http from 'http'
 import type { AddressInfo } from 'net'
 import request from 'supertest'
-import { issueRefreshToken, signAccessToken, signAuthCode, verifyAccessToken } from '../lib/oauth-jwt'
+import { consumeRefreshToken, issueRefreshToken, signAccessToken, signAuthCode, verifyAccessToken } from '../lib/oauth-jwt'
 import { limitToolsToScopes, TOOL_SCOPES } from '../lib/tool-scopes'
 import expectedTools from '../tools.json'
 import { closeTestServer, createTestServer, type TestServer } from './test-helpers'
@@ -78,11 +78,17 @@ afterEach(() => {
   expect(consoleText.join('\n')).not.toContain(KEY)
 })
 
-const refresh = async (key = KEY) =>
+const refresh = async (lastScopes?: string[]) =>
   request(testServer.baseUrl)
     .post('/oauth/token')
     .type('form')
-    .send({ grant_type: 'refresh_token', refresh_token: await issueRefreshToken(key) })
+    .send({ grant_type: 'refresh_token', refresh_token: await issueRefreshToken(KEY, lastScopes) })
+
+/** The scopes in a token response's access and refresh tokens. */
+const scopesIn = async (body: { access_token: string; refresh_token: string }) => ({
+  access: (await verifyAccessToken(body.access_token)).scopes,
+  refresh: (await consumeRefreshToken(body.refresh_token))?.scopes,
+})
 
 const revokeToken = (token: string) =>
   request(testServer.baseUrl).post('/oauth/revoke').type('form').send({ token, token_type_hint: 'refresh_token' })
@@ -91,22 +97,20 @@ const entitlementCalls = () => calls.filter((c) => c.url === '/v1/api_key_entitl
 const revokeCalls = () => calls.filter((c) => c.url === '/v2/authorized_apps/current')
 
 describe('refresh checks the key with IAM', () => {
-  it('asks api_key_entitlements with the key, and the new access token carries its scopes', async () => {
-    const res = await refresh()
+  it('asks api_key_entitlements with the key, and both new tokens carry the scopes IAM gives now', async () => {
+    const res = await refresh(['marketing'])
 
     expect(res.status).toBe(200)
     expect(res.headers['cache-control']).toBe('no-store')
     expect(entitlementCalls()).toEqual([{ method: 'GET', url: '/v1/api_key_entitlements', authorization: `Bearer ${KEY}` }])
-    const access = await verifyAccessToken(res.body.access_token)
-    expect(access.apiKey).toBe(KEY)
-    expect(access.scopes).toEqual(['email_api', 'forms'])
-    expect(res.body.refresh_token).toEqual(expect.any(String))
+    expect((await verifyAccessToken(res.body.access_token)).apiKey).toBe(KEY)
+    expect(await scopesIn(res.body)).toEqual({ access: ['email_api', 'forms'], refresh: ['email_api', 'forms'] })
   })
 
   it('answers invalid_grant when IAM says the key is gone, so the client signs in again', async () => {
     entitlements = { status: 401 }
 
-    const res = await refresh()
+    const res = await refresh(['email_api'])
 
     expect(res.status).toBe(401)
     expect(res.body).toEqual({
@@ -124,31 +128,37 @@ describe('refresh checks the key with IAM', () => {
     ['a 200 that is not JSON', { status: 200, body: 'oops' }],
     ['a dropped connection', 'drop'],
     ['a redirect to another origin, which would drop the key', { status: 307, location: 'other-origin' }],
-  ])('treats %s from IAM as temporary: new tokens with no scopes, never invalid_grant', async (_label: string, a: Answer) => {
+  ])('treats %s from IAM as temporary: new tokens keep the last scopes, never invalid_grant', async (_label: string, a: Answer) => {
     entitlements = a
 
-    const res = await refresh()
+    const res = await refresh(['marketing'])
 
     expect(res.status).toBe(200)
-    const access = await verifyAccessToken(res.body.access_token)
-    expect(access.apiKey).toBe(KEY)
-    expect(access.scopes).toBeUndefined()
+    expect((await verifyAccessToken(res.body.access_token)).apiKey).toBe(KEY)
+    expect(await scopesIn(res.body)).toEqual({ access: ['marketing'], refresh: ['marketing'] })
   })
 
-  it('treats an IAM timeout as temporary', async () => {
-    entitlements = 'hang'
+  it('keeps no scopes when the refresh token had none (issued before scopes were recorded)', async () => {
+    entitlements = { status: 503 }
     const res = await refresh()
     expect(res.status).toBe(200)
-    expect((await verifyAccessToken(res.body.access_token)).scopes).toBeUndefined()
+    expect(await scopesIn(res.body)).toEqual({ access: undefined, refresh: undefined })
+  })
+
+  it('treats an IAM timeout as temporary, keeping the last scopes', async () => {
+    entitlements = 'hang'
+    const res = await refresh(['marketing'])
+    expect(res.status).toBe(200)
+    expect(await scopesIn(res.body)).toEqual({ access: ['marketing'], refresh: ['marketing'] })
   }, 15000)
 
-  it('skips the check where IAM is not configured', async () => {
+  it('keeps the last scopes without calling anything where IAM is not configured', async () => {
     const saved = process.env.PAUBOX_IAM_URL
     delete process.env.PAUBOX_IAM_URL
     try {
-      const res = await refresh()
+      const res = await refresh(['forms'])
       expect(res.status).toBe(200)
-      expect((await verifyAccessToken(res.body.access_token)).scopes).toBeUndefined()
+      expect(await scopesIn(res.body)).toEqual({ access: ['forms'], refresh: ['forms'] })
       expect(calls).toHaveLength(0)
     } finally {
       process.env.PAUBOX_IAM_URL = saved
@@ -177,6 +187,13 @@ describe('the authorization code grant checks the key too', () => {
     const res = await exchange()
     expect(res.status).toBe(200)
     expect((await verifyAccessToken(res.body.access_token)).scopes).toEqual(['marketing'])
+  })
+
+  it('issues a first token with no scopes when IAM can\'t answer, since there are none to keep', async () => {
+    entitlements = { status: 503 }
+    const res = await exchange()
+    expect(res.status).toBe(200)
+    expect(await scopesIn(res.body)).toEqual({ access: undefined, refresh: undefined })
   })
 
   it('refuses a key IAM no longer knows', async () => {
@@ -328,21 +345,48 @@ describe('tools/list follows the key\'s scopes', () => {
   const CONFIG_TOOLS = ['pull_project_config', 'plan_project_config', 'apply_project_config']
   const FULL_ACCESS_TOOLS = ['add_sending_domain', 'delete_sending_domain']
 
+  const EMAIL_TOOLS = [
+    'validate_credentials', 'send_secure_email', 'check_email_status', 'schedule_email',
+    'get_scheduled_email', 'reschedule_email', 'cancel_scheduled_email',
+    'list_sending_domains', 'get_sending_domain', 'verify_sending_domain',
+    'list_receiving_domains', 'create_receiving_domain', 'get_receiving_domain',
+    'delete_receiving_domain', 'list_receiving_mailboxes', 'create_receiving_mailbox',
+    'get_receiving_mailbox', 'delete_receiving_mailbox', 'list_received_emails',
+    'get_received_email', 'get_received_email_attachment',
+  ]
+  const MARKETING_TOOLS = [
+    'validate_marketing_access', 'list_subscribers', 'get_subscriber', 'create_subscriber',
+    'update_subscriber', 'get_subscribed_count', 'list_marketing_lists', 'list_subscription_lists',
+    'create_subscription_list', 'list_dynamic_lists', 'list_subscriber_custom_fields',
+    'list_campaign_sends', 'list_campaign_deliveries', 'get_campaign_analytics',
+    'get_marketing_bulk_job',
+  ]
+
+  it('lists only the marketing and credential-free tools for marketing, never send_secure_email', async () => {
+    const names = await listed(['marketing'])
+    expect(names).toEqual([...MARKETING_TOOLS, ...OPEN].sort())
+    expect(names).not.toContain('send_secure_email')
+  })
+
+  it('lists the email, webhook, paubox.toml and credential-free tools for email_api, and no marketing tools', async () => {
+    const names = await listed(['email_api'])
+    expect(names).toEqual([...EMAIL_TOOLS, ...WEBHOOK_TOOLS, ...CONFIG_TOOLS, ...OPEN].sort())
+    expect(names).not.toContain('list_subscribers')
+  })
+
   it('lists only forms, webhook and credential-free tools for forms', async () => {
     expect(await listed(['forms'])).toEqual([...FORMS_TOOLS, ...WEBHOOK_TOOLS, ...OPEN].sort())
   })
 
-  it('lists email and marketing tools for email_api, which both APIs accept, but no forms management', async () => {
-    const names = await listed(['email_api'])
-    expect(names).toEqual(expect.arrayContaining(['send_secure_email', 'list_subscribers', 'list_received_emails', ...WEBHOOK_TOOLS, ...CONFIG_TOOLS, ...OPEN]))
-    for (const hidden of [...FORMS_TOOLS, ...FULL_ACCESS_TOOLS]) expect(names).not.toContain(hidden)
-    expect(names).toEqual(ALL.filter((t) => !FORMS_TOOLS.includes(t) && !FULL_ACCESS_TOOLS.includes(t)))
+  it('lists every tool but the full-access ones for all three product scopes', async () => {
+    expect(await listed(['email_api', 'marketing', 'forms'])).toEqual(ALL.filter((t) => !FULL_ACCESS_TOOLS.includes(t)))
   })
 
-  it('lists email and marketing tools for marketing, but not webhooks or paubox.toml, which need email_api', async () => {
-    const names = await listed(['marketing'])
-    expect(names).toEqual(expect.arrayContaining(['send_secure_email', 'check_email_status', 'list_subscribers', 'get_campaign_analytics', ...OPEN]))
-    for (const hidden of [...FORMS_TOOLS, ...WEBHOOK_TOOLS, ...CONFIG_TOOLS, ...FULL_ACCESS_TOOLS]) expect(names).not.toContain(hidden)
+  it('keeps a connection\'s tool list through a refresh IAM can\'t answer', async () => {
+    entitlements = { status: 503 }
+    const res = await refresh(['marketing'])
+    const body = await rpc(res.body.access_token, 'tools/list')
+    expect((body.result.tools as Array<{ name: string }>).map((t) => t.name).sort()).toEqual([...MARKETING_TOOLS, ...OPEN].sort())
   })
 
   it.each([[[]], [['inbound_security']]])('lists only the credential-free tools for scopes %j', async (scopes: string[]) => {
@@ -356,8 +400,19 @@ describe('tools/list follows the key\'s scopes', () => {
     },
   )
 
-  it('lists every tool when the token carries no scopes (older tokens, IAM unavailable)', async () => {
+  it('lists every tool when the token carries no scopes (older tokens, a first token IAM couldn\'t check)', async () => {
     expect(await listed(undefined)).toEqual(ALL)
+  })
+
+  it('lists every tool for a key in the x-paubox-api-key header, which has no scopes', async () => {
+    const res = await request(testServer.baseUrl)
+      .post('/mcp')
+      .set('Content-Type', 'application/json')
+      .set('Accept', 'application/json, text/event-stream')
+      .set('x-paubox-api-key', KEY)
+      .send({ jsonrpc: '2.0', id: 1, method: 'tools/list' })
+    const body = JSON.parse(res.text.match(/data: (.+)/)![1])
+    expect((body.result.tools as Array<{ name: string }>).map((t) => t.name).sort()).toEqual(ALL)
   })
 
   it('refuses a call to a tool the scopes leave out', async () => {

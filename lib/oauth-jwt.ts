@@ -159,8 +159,9 @@ export function markAuthCodeConsumed(jti: string, ttlSeconds = CONSUMED_CODE_TTL
 // ECS tasks. A token itself can't be revoked; revoking the key it holds (in
 // Settings, or through /oauth/revoke) ends the connection, because every
 // refresh asks IAM about the key.
-export async function issueRefreshToken(apiKey: string): Promise<string> {
-  return new EncryptJWT({ apiKey, type: 'refresh_token' } as Record<string, unknown>)
+// `scopes` carries the key's last known scopes to the next refresh, which keeps them when IAM can't answer.
+export async function issueRefreshToken(apiKey: string, scopes?: string[]): Promise<string> {
+  return new EncryptJWT({ apiKey, scopes, type: 'refresh_token' } as Record<string, unknown>)
     .setProtectedHeader({ alg: 'dir', enc: 'A256GCM' })
     .setJti(randomUUID())
     .setIssuedAt()
@@ -168,7 +169,7 @@ export async function issueRefreshToken(apiKey: string): Promise<string> {
     .encrypt(getEncryptionKey())
 }
 
-export async function consumeRefreshToken(token: string): Promise<{ apiKey: string } | null> {
+export async function consumeRefreshToken(token: string): Promise<{ apiKey: string; scopes?: string[] } | null> {
   try {
     const { payload } = await jwtDecrypt(token, getEncryptionKey(), {
       keyManagementAlgorithms: ['dir'],
@@ -178,7 +179,8 @@ export async function consumeRefreshToken(token: string): Promise<{ apiKey: stri
     // Older tokens may still carry an apiUser claim; only apiKey is
     // validated and read so they keep working.
     if (typeof payload.apiKey !== 'string') return null
-    return { apiKey: payload.apiKey }
+    const scopes = Array.isArray(payload.scopes) ? payload.scopes.filter((s): s is string => typeof s === 'string') : undefined
+    return { apiKey: payload.apiKey, scopes }
   } catch {
     return null
   }

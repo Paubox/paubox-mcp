@@ -1,8 +1,8 @@
 // ADR-054 §6: a signed-in connection lists only the tools its key's scopes can
 // use. Each tool needs any one of its scopes; an empty list needs none.
 const SCOPE_GROUPS: Array<[scopes: readonly string[], tools: readonly string[]]> = [
-  // pb_email_api and paubox_marketing accept a key with either scope.
-  [['email_api', 'marketing'], [
+  // Strictly by approved scope, though pb_email_api and paubox_marketing accept either key.
+  [['email_api'], [
     'validate_credentials', 'send_secure_email', 'check_email_status', 'schedule_email',
     'get_scheduled_email', 'reschedule_email', 'cancel_scheduled_email',
     'list_sending_domains', 'get_sending_domain', 'verify_sending_domain',
@@ -10,6 +10,9 @@ const SCOPE_GROUPS: Array<[scopes: readonly string[], tools: readonly string[]]>
     'delete_receiving_domain', 'list_receiving_mailboxes', 'create_receiving_mailbox',
     'get_receiving_mailbox', 'delete_receiving_mailbox', 'list_received_emails',
     'get_received_email', 'get_received_email_attachment',
+    'pull_project_config', 'plan_project_config', 'apply_project_config',
+  ]],
+  [['marketing'], [
     'validate_marketing_access', 'list_subscribers', 'get_subscriber', 'create_subscriber',
     'update_subscriber', 'get_subscribed_count', 'list_marketing_lists', 'list_subscription_lists',
     'create_subscription_list', 'list_dynamic_lists', 'list_subscriber_custom_fields',
@@ -18,8 +21,6 @@ const SCOPE_GROUPS: Array<[scopes: readonly string[], tools: readonly string[]]>
   ]],
   // pb_email_api adds and removes domains only for a full-access key, which sign-in never grants.
   [['full_access'], ['add_sending_domain', 'delete_sending_domain']],
-  // paubox.toml also pulls and applies webhooks, which need email_api.
-  [['email_api'], ['pull_project_config', 'plan_project_config', 'apply_project_config']],
   [['forms'], [
     'list_forms', 'create_form', 'update_form', 'archive_form', 'unarchive_form', 'copy_form',
     'get_form_stats', 'list_form_submissions', 'export_submissions_csv', 'export_submission_pdf',
@@ -40,7 +41,8 @@ export const TOOL_SCOPES: ReadonlyMap<string, readonly string[]> = new Map(
 export function toolAllowed(tool: string, keyScopes: readonly string[] | undefined): boolean {
   const needs = TOOL_SCOPES.get(tool)
   if (!needs) throw new Error(`Tool "${tool}" has no entry in TOOL_SCOPES (lib/tool-scopes.ts).`)
-  // No scopes known (a header key, an older token, IAM unreachable): list everything.
+  // No scopes known (a header key, a token from before scopes, a first token issued while IAM
+  // couldn't answer): list everything.
   // full_access alone too: IAM leaves out its product scopes when its product lookup fails.
   if (!keyScopes || keyScopes.includes('full_access')) return true
   return needs.length === 0 || needs.some((scope) => keyScopes.includes(scope))
