@@ -3,8 +3,11 @@
 // https://docs.sentry.io/platforms/javascript/guides/nextjs/
 
 import * as Sentry from "@sentry/nextjs";
+import { SENTRY_SCRUB } from "./lib/sentry-scrub";
 
 Sentry.init({
+  ...SENTRY_SCRUB,
+
   // The jest suites run this server in-process with outbound calls pointed at
   // dead or fake proxies; without this switch every simulated upstream failure
   // would be reported to the production project.
