@@ -28,6 +28,8 @@ import { createReceivingClient } from '../../lib/paubox-receiving'
 import { createDomainsClient } from '../../lib/paubox-domains'
 import { DOMAIN_TOOL_DESCRIPTIONS } from '../../lib/domain-tools'
 import { createProjectApi, registerProjectTools } from '../../lib/project-config'
+import { registerSenderRuleTools } from '../../lib/paubox-sender-rules'
+import { connectionsConfig } from '../../lib/iam-connections'
 import { PAUBOX_API_BASE_URL } from '../../lib/paubox-api'
 import { createWebhookClient, WEBHOOK_EVENTS } from '../../lib/paubox-webhooks'
 import {
@@ -1997,6 +1999,13 @@ const mcpHandler = createMcpHandler(
           : null
       },
       missingKeyText: MISSING_CREDENTIALS_ERROR,
+    })
+    // Inbound sender rules: the connection token only, never the API key.
+    registerSenderRuleTools(server, {
+      connection: () => ({
+        iamUrl: connectionsConfig()?.iamUrl ?? null,
+        connectionToken: resolveCredentials().connectionToken,
+      }),
     })
     server.tool(
       "submit_feedback",

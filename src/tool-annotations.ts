@@ -121,6 +121,13 @@ export const TOOL_ANNOTATIONS: Record<string, ToolAnnotations> = {
   update_webhook_endpoint: write("Update webhook endpoint", { destructive: true, idempotent: true, openWorld: true }),
   delete_webhook_endpoint: write("Delete webhook endpoint", { destructive: true, idempotent: true }),
 
+  // Inbound Security sender rules (hosted only: they need a connection token).
+  list_sender_rules: read("List inbound sender rules"),
+  // Even an added rule changes which mail reaches people, so every write asks.
+  create_sender_rules: write("Add inbound sender rules", { destructive: true, idempotent: true }),
+  update_sender_rule: write("Update inbound sender rule", { destructive: true, idempotent: true }),
+  delete_sender_rules: write("Delete inbound sender rules", { destructive: true, idempotent: true }),
+
   // paubox.toml (account as code)
   pull_project_config: read("Pull account config as paubox.toml"),
   plan_project_config: read("Plan paubox.toml changes"),

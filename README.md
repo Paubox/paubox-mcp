@@ -146,11 +146,11 @@ Add to `.cursor/mcp.json`:
 
 ## Available Tools
 
-> **Note:** When connecting via the `@paubox/mcp` npm package (Claude Code / stdio), the API key comes from the `PAUBOX_API_KEY` environment variable set at install time — `apiKey` is not required in any tool call. When connecting via the hosted HTTP server (`https://mcp.paubox.com/mcp`), the API key is resolved from the `x-paubox-api-key` header or the OAuth token. No tool takes an `apiKey` parameter.
+> **Note:** When connecting via the `@paubox/mcp` npm package (Claude Code / stdio), the API key comes from the `PAUBOX_API_KEY` environment variable set at install time — `apiKey` is not required in any tool call. When connecting via the hosted HTTP server (`https://mcp.paubox.com/mcp`), the API key is resolved from the `x-paubox-api-key` header or the OAuth token. No tool takes an `apiKey` parameter. The [inbound sender rule tools](#inbound-sender-rules) are the exception to all of this: they run only on the hosted server, as the user signed in with **Sign In with Paubox**, and never use an API key.
 
 ### Tool annotations and permissions
 
-Every tool carries MCP annotations: a `title`, plus `readOnlyHint` or `destructiveHint`, `idempotentHint` and `openWorldHint`. Clients use them for permissions. In Claude, the 32 read-only tools (every `list_`, `get_`, `check_`, `export_` and `validate_` tool) can run without asking, and the 12 destructive tools always ask first. The destructive tools are every send, schedule, reschedule or cancel, every delete, and every update or archive of a live resource. The 12 additive writes (creating, adding, copying, unarchiving, submitting, asking Paubox to verify a domain, or sending feedback) don't overwrite anything. The full table, with the reasoning, is in [`src/tool-annotations.ts`](src/tool-annotations.ts).
+Every tool carries MCP annotations: a `title`, plus `readOnlyHint` or `destructiveHint`, `idempotentHint` and `openWorldHint`. Clients use them for permissions. In Claude, the 35 read-only tools (every `list_`, `get_`, `check_`, `export_` and `validate_` tool) can run without asking, and the 16 destructive tools always ask first. The destructive tools are every send, schedule, reschedule or cancel, every delete, every update or archive of a live resource, and every inbound sender rule change. The 12 additive writes (creating, adding, copying, unarchiving, submitting, asking Paubox to verify a domain, or sending feedback) don't overwrite anything. The full table, with the reasoning, is in [`src/tool-annotations.ts`](src/tool-annotations.ts).
 
 ### validate_credentials
 
@@ -241,6 +241,22 @@ These tools manage the domains the account sends email from, the same domains as
 \`\`\`
 Add mail.clinic.com as a sending domain and tell me which DNS records to publish
 \`\`\`
+
+### Inbound sender rules
+
+These tools manage the Inbound Security allow and block rules on the dashboard's **Inbound → Rulesets** page. **Hosted server only, and only through Sign In with Paubox:** they act as the signed-in user with that user's dashboard permissions in the connected account, never with an API key, so they aren't in the `@paubox/mcp` npm package. Without a Sign In with Paubox connection they answer with a reminder to reconnect that way. A read-only connection can list rules but not change them.
+
+Each rule has a scope: `address` (one user's own mailbox; anyone can manage their own), `customer` (the whole account) or `domain` (one domain, by `domain_id`), both admin only. Paubox's own global rules also apply but aren't listed or editable here. A pattern is a sender address (`user@example.com`) or a wildcard (`*@example.com`). When several rules match a sender, the most specific pattern wins, and allow wins a tie.
+
+- `list_sender_rules`: The rules, newest first, with paging (`page`, `items` up to 500), `search` (by pattern or who added the rule), and filters for `scope`, `action` and `domainId`. Admins see the whole account; other users see their own address's rules
+- `create_sender_rules`: Add up to 1000 patterns with one `action` (`allow` or `block`) and `scope`. A domain rule needs `domainId`, the account's mail domain id as on an existing domain rule. Adding a pattern that has the opposite action at the same scope replaces that rule. Returns the patterns created, those that already existed, and those refused with the reason. Always asks first: a new rule changes which mail reaches people
+- `update_sender_rule`: Change one rule's `action` or `pattern`, by `scope` and `id`. Always asks first
+- `delete_sender_rules`: Delete up to 1000 rules by `scope` and `id`. Always asks first
+
+**Example Usage:**
+```
+Block everything from *@spam-domain.com for the whole account, then show me our block rules
+```
 
 ### Account as code: paubox.toml
 
