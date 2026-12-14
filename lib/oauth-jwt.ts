@@ -7,6 +7,8 @@ export interface AuthCodePayload {
   apiKey: string
   codeChallenge: string
   redirectUri: string
+  /** Scopes read at sign-in, kept if IAM can't answer at the exchange; `[]` when unread. Absent for a pasted key. */
+  scopes?: string[]
 }
 
 export interface AccessTokenPayload {

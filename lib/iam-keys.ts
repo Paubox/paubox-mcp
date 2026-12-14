@@ -1,6 +1,7 @@
 // ADR-054 §6: IAM checks the API key a connection holds when its tokens are
 // issued or refreshed, and revokes its authorized app when the client disconnects.
-import { pauboxFetch } from './client-identity'
+import * as Sentry from '@sentry/nextjs'
+import { beginPauboxCall, isServerSideFailure, type PauboxCall, type SentryLike } from './client-identity'
 
 const IAM_TIMEOUT_MS = 5_000
 
@@ -11,21 +12,59 @@ export type KeyCheck =
   // No IAM configured, or IAM failed: temporary, never a reason to sign in again.
   | { kind: 'unknown' }
 
-function iamRequest(path: string, apiKey: string, method = 'GET'): Promise<Response> | null {
-  const base = process.env.PAUBOX_IAM_URL?.replace(/\/+$/, '')
-  if (!base) return null
-  return pauboxFetch('http', `${base}${path}`, {
-    method,
-    headers: { authorization: `Bearer ${apiKey}` },
-    // fetch drops Authorization on a cross-origin redirect, which IAM would answer 401.
-    redirect: 'error',
-    signal: AbortSignal.timeout(IAM_TIMEOUT_MS),
+/**
+ * These calls run outside any tool, so nothing else reports them. Like tools,
+ * only 5xx and no response (timeout, refused redirect, dropped connection) go to
+ * Sentry, tagged with identifiers only: never the key or a token.
+ */
+export function reportIamFailure(sentry: SentryLike, route: string, call: PauboxCall): void {
+  if (!isServerSideFailure(call)) return
+  const outcome = call.networkError ? `no response (${call.networkError})` : `HTTP ${call.status}`
+  sentry.captureMessage(`paubox-mcp IAM ${call.method} ${route}: ${outcome}`, {
+    level: 'error',
+    tags: {
+      client: 'paubox-mcp',
+      iam_route: route,
+      request_id: call.requestId,
+      upstream_status: call.status !== undefined ? String(call.status) : 'none',
+      ...(call.networkError ? { network_error: call.networkError } : {}),
+    },
+    fingerprint: ['iam-failure', route, outcome.replace(/\d\d$/, 'xx')],
   })
 }
 
-export async function checkApiKey(apiKey: string): Promise<KeyCheck> {
+async function iamRequest(
+  route: string,
+  apiKey: string,
+  method: string,
+  sentry: SentryLike,
+): Promise<Response | null> {
+  const base = process.env.PAUBOX_IAM_URL?.replace(/\/+$/, '')
+  if (!base) return null
+  const url = `${base}${route}`
+  const { headers, call } = beginPauboxCall('http', method, url)
   try {
-    const res = await iamRequest('/v1/api_key_entitlements', apiKey)
+    const res = await fetch(url, {
+      method,
+      headers: { ...headers, authorization: `Bearer ${apiKey}` },
+      // fetch drops Authorization on a cross-origin redirect, which IAM would answer 401.
+      redirect: 'error',
+      signal: AbortSignal.timeout(IAM_TIMEOUT_MS),
+    })
+    call.status = res.status
+    return res
+  } catch (error) {
+    const name = (error as { name?: unknown } | null)?.name
+    call.networkError = typeof name === 'string' && name ? name : 'Error'
+    throw error
+  } finally {
+    reportIamFailure(sentry, route, call)
+  }
+}
+
+export async function checkApiKey(apiKey: string, sentry: SentryLike = Sentry): Promise<KeyCheck> {
+  try {
+    const res = await iamRequest('/v1/api_key_entitlements', apiKey, 'GET', sentry)
     if (!res) return { kind: 'unknown' }
     if (!res.ok) {
       await res.body?.cancel()
@@ -44,9 +83,9 @@ export async function checkApiKey(apiKey: string): Promise<KeyCheck> {
  * Revoke the authorized app the key belongs to. Done on 2xx, 401 (the key is
  * already gone) and 404 (no app holds the key); anything else is worth a retry.
  */
-export async function revokeAuthorizedApp(apiKey: string): Promise<'done' | 'failed'> {
+export async function revokeAuthorizedApp(apiKey: string, sentry: SentryLike = Sentry): Promise<'done' | 'failed'> {
   try {
-    const res = await iamRequest('/v2/authorized_apps/current', apiKey, 'DELETE')
+    const res = await iamRequest('/v2/authorized_apps/current', apiKey, 'DELETE', sentry)
     if (!res) return 'done'
     await res.body?.cancel()
     return res.ok || res.status === 401 || res.status === 404 ? 'done' : 'failed'

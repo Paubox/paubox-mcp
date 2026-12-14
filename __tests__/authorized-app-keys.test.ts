@@ -3,7 +3,8 @@
 // shows only the tools the key's scopes can use. IAM is a local mock.
 
 process.env.JWT_SECRET = 'test-jwt-secret-for-key-check-tests-32-chars'
-delete process.env.PAUBOX_SIGN_IN_APPROVAL_URL
+// As deployed: the server refuses to start with the IAM URL alone.
+process.env.PAUBOX_SIGN_IN_APPROVAL_URL = 'https://next.paubox.test/mcp/approval'
 
 import { jest } from '@jest/globals'
 import { createHash } from 'crypto'
@@ -12,6 +13,8 @@ import http from 'http'
 import type { AddressInfo } from 'net'
 import request from 'supertest'
 import { consumeRefreshToken, issueRefreshToken, signAccessToken, signAuthCode, verifyAccessToken } from '../lib/oauth-jwt'
+import { checkApiKey, reportIamFailure, revokeAuthorizedApp } from '../lib/iam-keys'
+import type { SentryLike } from '../lib/client-identity'
 import { limitToolsToScopes, TOOL_SCOPES } from '../lib/tool-scopes'
 import expectedTools from '../tools.json'
 import { closeTestServer, createTestServer, type TestServer } from './test-helpers'
@@ -24,7 +27,7 @@ const VERIFIER = 'client-code-verifier-for-key-check-tests-0123456789'
 type Answer = { status: number; scopes?: string[]; body?: string; location?: 'other-origin' } | 'drop' | 'hang'
 let entitlements: Answer
 let revoke: Answer
-const calls: Array<{ method?: string; url?: string; authorization?: string }> = []
+const calls: Array<{ method?: string; url?: string; authorization?: string; requestId?: string }> = []
 let iam: http.Server
 let testServer: TestServer
 let consoleText: string[]
@@ -41,7 +44,7 @@ function answer(res: http.ServerResponse, a: Answer) {
 
 beforeAll(async () => {
   iam = http.createServer((req, res) => {
-    calls.push({ method: req.method, url: req.url, authorization: req.headers.authorization })
+    calls.push({ method: req.method, url: req.url, authorization: req.headers.authorization, requestId: req.headers['x-request-id'] as string })
     if (req.headers.authorization !== `Bearer ${KEY}`) return answer(res, { status: 401 })
     if (req.method === 'GET' && req.url === '/v1/api_key_entitlements') return answer(res, entitlements)
     if (req.method === 'DELETE' && req.url === '/v2/authorized_apps/current') {
@@ -102,7 +105,7 @@ describe('refresh checks the key with IAM', () => {
 
     expect(res.status).toBe(200)
     expect(res.headers['cache-control']).toBe('no-store')
-    expect(entitlementCalls()).toEqual([{ method: 'GET', url: '/v1/api_key_entitlements', authorization: `Bearer ${KEY}` }])
+    expect(entitlementCalls()).toMatchObject([{ method: 'GET', url: '/v1/api_key_entitlements', authorization: `Bearer ${KEY}` }])
     expect((await verifyAccessToken(res.body.access_token)).apiKey).toBe(KEY)
     expect(await scopesIn(res.body)).toEqual({ access: ['email_api', 'forms'], refresh: ['email_api', 'forms'] })
   })
@@ -167,7 +170,8 @@ describe('refresh checks the key with IAM', () => {
 })
 
 describe('the authorization code grant checks the key too', () => {
-  const exchange = async () =>
+  // `sealed`: the scopes /oauth/callback put in the code; absent for a pasted key.
+  const exchange = async (sealed?: string[]) =>
     request(testServer.baseUrl)
       .post('/oauth/token')
       .type('form')
@@ -177,6 +181,7 @@ describe('the authorization code grant checks the key too', () => {
           apiKey: KEY,
           codeChallenge: createHash('sha256').update(VERIFIER).digest('base64url'),
           redirectUri: REDIRECT,
+          scopes: sealed,
         }),
         code_verifier: VERIFIER,
         redirect_uri: REDIRECT,
@@ -189,7 +194,27 @@ describe('the authorization code grant checks the key too', () => {
     expect((await verifyAccessToken(res.body.access_token)).scopes).toEqual(['marketing'])
   })
 
-  it('issues a first token with no scopes when IAM can\'t answer, since there are none to keep', async () => {
+  it('prefers IAM\'s answer at the exchange to the scopes sealed at sign-in', async () => {
+    entitlements = { status: 200, scopes: ['email_api'] }
+    const res = await exchange(['marketing'])
+    expect(await scopesIn(res.body)).toEqual({ access: ['email_api'], refresh: ['email_api'] })
+  })
+
+  it('keeps the scopes sealed at sign-in when IAM can\'t answer at the exchange', async () => {
+    entitlements = { status: 503 }
+    const res = await exchange(['marketing'])
+    expect(res.status).toBe(200)
+    expect(await scopesIn(res.body)).toEqual({ access: ['marketing'], refresh: ['marketing'] })
+  })
+
+  it('keeps the empty scopes sealed when IAM couldn\'t say at sign-in either, so the first token never lists every tool', async () => {
+    entitlements = { status: 503 }
+    const res = await exchange([])
+    expect(res.status).toBe(200)
+    expect(await scopesIn(res.body)).toEqual({ access: [], refresh: [] })
+  })
+
+  it('issues no scopes for a pasted key\'s code when IAM can\'t answer, since there are none to keep', async () => {
     entitlements = { status: 503 }
     const res = await exchange()
     expect(res.status).toBe(200)
@@ -221,7 +246,7 @@ describe('/oauth/revoke', () => {
     expect(res.status).toBe(200)
     expect(res.text).toBe('')
     expect(res.headers['cache-control']).toBe('no-store')
-    expect(revokeCalls()).toEqual([{ method: 'DELETE', url: '/v2/authorized_apps/current', authorization: `Bearer ${KEY}` }])
+    expect(revokeCalls()).toMatchObject([{ method: 'DELETE', url: '/v2/authorized_apps/current', authorization: `Bearer ${KEY}` }])
   })
 
   it('ends the connection: the next refresh is invalid_grant', async () => {
@@ -400,7 +425,7 @@ describe('tools/list follows the key\'s scopes', () => {
     },
   )
 
-  it('lists every tool when the token carries no scopes (older tokens, a first token IAM couldn\'t check)', async () => {
+  it('lists every tool when the token carries no scopes (older tokens, a pasted key)', async () => {
     expect(await listed(undefined)).toEqual(ALL)
   })
 
@@ -422,6 +447,81 @@ describe('tools/list follows the key\'s scopes', () => {
     })
     expect(JSON.stringify(body)).toContain('Tool send_secure_email disabled')
     expect(calls).toHaveLength(0)
+  })
+})
+
+describe('IAM failures go to Sentry', () => {
+  let messages: Array<{ message: string; context: { tags: Record<string, string>; fingerprint: string[] } }> = []
+  const sentry: SentryLike = {
+    captureMessage: (message, context) => {
+      messages.push({ message, context: context as (typeof messages)[0]['context'] })
+      return ''
+    },
+    captureException: () => {
+      throw new Error('not expected')
+    },
+  }
+
+  beforeEach(() => {
+    messages = []
+  })
+
+  afterEach(() => {
+    // Identifiers only: never the key.
+    expect(JSON.stringify(messages)).not.toContain(KEY)
+  })
+
+  it.each([
+    ['answers 500', { status: 500 }, '500', undefined],
+    ['answers 503', { status: 503 }, '503', undefined],
+    ['drops the connection', 'drop', 'none', 'TypeError'],
+    ['redirects', { status: 307, location: 'other-origin' }, 'none', 'TypeError'],
+  ] as Array<[string, Answer, string, string | undefined]>)(
+    'reports the key check when IAM %s, with the route and the request ID IAM received',
+    async (_label: string, a: Answer, status: string, networkError: string | undefined) => {
+      entitlements = a
+      expect((await checkApiKey(KEY, sentry)).kind).toBe('unknown')
+      expect(messages).toHaveLength(1)
+      const { tags } = messages[0].context
+      expect(tags.iam_route).toBe('/v1/api_key_entitlements')
+      expect(tags.upstream_status).toBe(status)
+      expect(tags.network_error).toBe(networkError)
+      expect(tags.request_id).toMatch(/^pbmcp-/)
+      expect(tags.request_id).toBe(entitlementCalls()[0].requestId)
+    },
+  )
+
+  it('reports a key check that times out', async () => {
+    entitlements = 'hang'
+    expect((await checkApiKey(KEY, sentry)).kind).toBe('unknown')
+    expect(messages.map((m) => m.context.tags.network_error)).toEqual(['TimeoutError'])
+  }, 15000)
+
+  it.each([[{ status: 500 }], ['drop']] as Array<[Answer]>)('reports a revoke that fails (%j)', async (a: Answer) => {
+    revoke = a
+    expect(await revokeAuthorizedApp(KEY, sentry)).toBe('failed')
+    expect(messages).toHaveLength(1)
+    expect(messages[0].message).toMatch(/^paubox-mcp IAM DELETE \/v2\/authorized_apps\/current: /)
+    expect(messages[0].context.tags.request_id).toBe(revokeCalls()[0].requestId)
+  })
+
+  it.each([401, 403, 404, 429])('leaves an IAM %i unreported, as with tools', async (status: number) => {
+    entitlements = { status }
+    revoke = { status }
+    await checkApiKey(KEY, sentry)
+    await revokeAuthorizedApp(KEY, sentry)
+    expect(messages).toEqual([])
+  })
+
+  it('leaves a successful check and revoke unreported', async () => {
+    expect((await checkApiKey(KEY, sentry)).kind).toBe('live')
+    expect(await revokeAuthorizedApp(KEY, sentry)).toBe('done')
+    expect(messages).toEqual([])
+  })
+
+  it('groups failures by route and status class', () => {
+    reportIamFailure(sentry, '/v1/api_key_entitlements', { requestId: 'pbmcp-1', method: 'GET', product: 'x', status: 502 })
+    expect(messages[0].context.fingerprint).toEqual(['iam-failure', '/v1/api_key_entitlements', 'HTTP 5xx'])
   })
 })
 

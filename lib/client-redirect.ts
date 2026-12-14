@@ -59,10 +59,14 @@ export function messagePage(
   })
 }
 
-/** 302 to an http(s) callback, which shows its own page; a hand-off page for an app link. */
+/** 302 to an http(s) callback, which shows its own page; a hand-off page for Claude's claude:// app link. */
 export function redirectToClient(target: URL, client: string | undefined, headers: Record<string, string> = {}): Response {
   if (target.protocol === 'http:' || target.protocol === 'https:') {
     return new Response(null, { status: 302, headers: { ...headers, Location: target.toString() } })
+  }
+  // Any other scheme would reach window.location.href, so a new one must be added here on purpose.
+  if (target.protocol !== 'claude:') {
+    return messagePage(400, 'Could not connect to Paubox', ['Return to your app and connect again.'], undefined, headers)
   }
   const app = (client && APP_NAMES[client]) || 'your app'
   const error = target.searchParams.get('error')

@@ -31,6 +31,9 @@ const COOKIE_NAME = '__Host-paubox-mcp-sign-in'
 const grants = new Map<string, string>()
 const redeems: Array<{ headers: http.IncomingHttpHeaders; body: { code?: string; code_verifier?: string } }> = []
 let iamStatusOverride: number | null = null
+// api_key_entitlements: Marketing only, or this status.
+let entitlementsStatus = 200
+const entitlementChecks: string[] = []
 let iam: http.Server
 let testServer: TestServer
 
@@ -39,9 +42,14 @@ beforeAll(async () => {
     let raw = ''
     req.on('data', (chunk) => (raw += chunk))
     req.on('end', () => {
+      res.setHeader('content-type', 'application/json')
+      if (req.url === '/v1/api_key_entitlements') {
+        entitlementChecks.push(req.headers.authorization ?? '')
+        const scopes = { customer_id: 7, key_id: 9, scopes: [{ scope: 'marketing' }] }
+        return res.writeHead(entitlementsStatus).end(JSON.stringify(entitlementsStatus === 200 ? scopes : {}))
+      }
       const body = JSON.parse(raw || '{}')
       redeems.push({ headers: req.headers, body })
-      res.setHeader('content-type', 'application/json')
       if (iamStatusOverride) {
         res.writeHead(iamStatusOverride).end('{}')
       } else if (req.url === '/v2/api_key_grants/redeem' && grants.get(body.code) === challengeOf(body.code_verifier ?? '')) {
@@ -67,6 +75,8 @@ beforeEach(() => {
   grants.clear()
   redeems.length = 0
   iamStatusOverride = null
+  entitlementsStatus = 200
+  entitlementChecks.length = 0
 })
 
 async function withoutEnv<T>(name: string, run: () => Promise<T>): Promise<T> {
@@ -365,6 +375,54 @@ describe('/oauth/callback', () => {
     expect(`${target.origin}${target.pathname}`).toBe('http://localhost:33418/callback')
     expect(target.searchParams.get('code')).toBeTruthy()
     expect(res.text).toBe('')
+  })
+
+  const exchangeFrom = async (location: string) =>
+    request(testServer.baseUrl)
+      .post('/oauth/token')
+      .type('form')
+      .send({
+        grant_type: 'authorization_code',
+        code: new URL(location).searchParams.get('code'),
+        code_verifier: CLIENT_VERIFIER,
+        redirect_uri: CLAUDE_REDIRECT,
+      })
+
+  it('reads the new key\'s scopes right after the redeem, so the first token keeps them when IAM can\'t answer at the exchange', async () => {
+    const flow = await beginSignIn()
+    grants.set('grant-scoped', flow.challenge)
+
+    const res = await callback({ code: 'grant-scoped', state: flow.state }, flow.cookie)
+    expect(entitlementChecks).toEqual(['Bearer pk_signed_in_grant-scoped'])
+    entitlementsStatus = 503
+    const token = await exchangeFrom(res.headers['location'] as string)
+
+    expect(token.status).toBe(200)
+    expect((await verifyAccessToken(token.body.access_token)).scopes).toEqual(['marketing'])
+  })
+
+  it('seals no scopes when IAM can\'t say at sign-in either, so the first token lists only the credential-free tools', async () => {
+    entitlementsStatus = 503
+    const flow = await beginSignIn()
+    grants.set('grant-unread', flow.challenge)
+
+    const res = await callback({ code: 'grant-unread', state: flow.state }, flow.cookie)
+    expect(res.status).toBe(302)
+    const token = await exchangeFrom(res.headers['location'] as string)
+
+    expect(token.status).toBe(200)
+    expect((await verifyAccessToken(token.body.access_token)).scopes).toEqual([])
+    expect(entitlementChecks).toHaveLength(2)
+  })
+
+  it('refuses an app-link scheme other than claude:, without putting the URL in the page', async () => {
+    const res = redirectToClient(new URL('cursor://cursor.com/callback?code=secret-code&state=s'), 'cursor')
+    expect(res.status).toBe(400)
+    const html = await res.text()
+    expect(html).toContain('Could not connect to Paubox')
+    expect(html).not.toContain('secret-code')
+    expect(html).not.toContain('<script')
+    expect(res.headers.get('cache-control')).toBe('no-store')
   })
 
   it('names "your app" when the flow doesn\'t say which client it was', () => {

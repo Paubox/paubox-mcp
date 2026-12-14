@@ -1,6 +1,7 @@
 import * as Sentry from '@sentry/nextjs'
 import { type NextRequest } from 'next/server'
 import { messagePage, redirectToClient } from '../../../lib/client-redirect'
+import { checkApiKey } from '../../../lib/iam-keys'
 import { openSignIn, signAuthCode } from '../../../lib/oauth-jwt'
 import { getPublicOrigin } from '../../../lib/origin'
 import {
@@ -37,10 +38,13 @@ export async function GET(request: NextRequest) {
   } else {
     try {
       const apiKey = await redeemGrant(config, grant, flow.verifier)
+      // Unread scopes are [], which lists only the credential-free tools, never everything.
+      const check = await checkApiKey(apiKey)
       const code = await signAuthCode({
         apiKey,
         codeChallenge: flow.codeChallenge,
         redirectUri: flow.redirectUri,
+        scopes: check.kind === 'live' ? check.scopes : [],
       })
       target.searchParams.set('code', code)
     } catch (err) {

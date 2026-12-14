@@ -15,6 +15,16 @@ export interface SignInConfig {
 
 export const SIGN_IN_COOKIE = '__Host-paubox-mcp-sign-in'
 
+/**
+ * Called at startup: with one alone, the paste-a-key form comes back and no key
+ * is checked or revoked, so a half-configured deploy must not serve.
+ */
+export function checkSignInEnv(env: NodeJS.ProcessEnv = process.env): void {
+  if (!env.PAUBOX_SIGN_IN_APPROVAL_URL !== !env.PAUBOX_IAM_URL) {
+    throw new Error('Set both PAUBOX_SIGN_IN_APPROVAL_URL and PAUBOX_IAM_URL, or neither')
+  }
+}
+
 // Offered only when both are set, so the code can ship before IAM and the
 // approval page are live.
 export function signInConfig(): SignInConfig | null {

@@ -95,7 +95,7 @@ export async function POST(request: Request) {
 
     markAuthCodeConsumed(authCodePayload.jti)
 
-    return issueTokens(authCodePayload.apiKey)
+    return issueTokens(authCodePayload.apiKey, authCodePayload.scopes)
   }
 
   if (grantType === 'refresh_token') {
