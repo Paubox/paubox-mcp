@@ -4,6 +4,7 @@ import { createMcpHandler } from "mcp-handler"
 import axios from 'axios'
 import * as Sentry from '@sentry/nextjs'
 import { registerAnnotatedTools } from '../../lib/tool-annotations'
+import { limitToolsToScopes } from '../../lib/tool-scopes'
 import { CLIENT_VERSION, installAxiosIdentity, instrumentToolRegistration, pauboxFetch, reportToolFailure } from '../../lib/client-identity'
 import { verifyAccessToken } from '../../lib/oauth-jwt'
 import { getPublicOrigin } from '../../lib/origin'
@@ -60,6 +61,8 @@ type FeedbackToolInput = {
 
 type RequestCredentials = {
   apiKey?: string
+  // The key's scopes from IAM, for an OAuth token issued since scopes were recorded.
+  scopes?: string[]
 }
 
 const credentialsStorage = new AsyncLocalStorage<RequestCredentials>()
@@ -71,6 +74,7 @@ function resolveCredentials() {
   const stored = credentialsStorage.getStore()
   return {
     apiKey: stored?.apiKey || '',
+    scopes: stored?.scopes,
   }
 }
 
@@ -152,6 +156,7 @@ const mcpHandler = createMcpHandler(
     // Every tool is registered with its title and read-only / destructive
     // hints from src/tool-annotations.ts; Claude uses them for permissions.
     registerAnnotatedTools(server)
+    limitToolsToScopes(server, resolveCredentials().scopes)
     server.tool(
       "validate_credentials",
       "Validate Paubox API credentials before sending email",
@@ -2047,7 +2052,7 @@ async function extractCredentials(req: Request): Promise<ExtractedCredentials> {
   if (bearerMatch) {
     try {
       const payload = await verifyAccessToken(bearerMatch[1])
-      return { kind: 'ok', creds: { apiKey: payload.apiKey } }
+      return { kind: 'ok', creds: { apiKey: payload.apiKey, scopes: payload.scopes } }
     } catch {
       // A Bearer token WAS presented but failed verification (expired,
       // tampered, wrong signing key). RFC 6750 §3.1 calls for 401 with

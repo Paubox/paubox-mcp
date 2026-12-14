@@ -1,0 +1,383 @@
+// ADR-054 §6 through the real routes: token grants check the key with IAM's
+// api_key_entitlements, /oauth/revoke revokes the authorized app, and tools/list
+// shows only the tools the key's scopes can use. IAM is a local mock.
+
+process.env.JWT_SECRET = 'test-jwt-secret-for-key-check-tests-32-chars'
+delete process.env.PAUBOX_SIGN_IN_APPROVAL_URL
+
+import { jest } from '@jest/globals'
+import { createHash } from 'crypto'
+import { EncryptJWT } from 'jose'
+import http from 'http'
+import type { AddressInfo } from 'net'
+import request from 'supertest'
+import { issueRefreshToken, signAccessToken, signAuthCode, verifyAccessToken } from '../lib/oauth-jwt'
+import { limitToolsToScopes, TOOL_SCOPES } from '../lib/tool-scopes'
+import expectedTools from '../tools.json'
+import { closeTestServer, createTestServer, type TestServer } from './test-helpers'
+
+const KEY = 'pk_authorized_app_key_0123456789'
+const REDIRECT = 'https://claude.ai/api/mcp/auth_callback'
+const VERIFIER = 'client-code-verifier-for-key-check-tests-0123456789'
+
+// How the mock IAM answers for KEY: a status with scopes, a dropped connection, or no answer at all.
+type Answer = { status: number; scopes?: string[]; body?: string; location?: 'other-origin' } | 'drop' | 'hang'
+let entitlements: Answer
+let revoke: Answer
+const calls: Array<{ method?: string; url?: string; authorization?: string }> = []
+let iam: http.Server
+let testServer: TestServer
+let consoleText: string[]
+
+function answer(res: http.ServerResponse, a: Answer) {
+  if (a === 'hang') return
+  if (a === 'drop') return res.socket?.destroy()
+  res.setHeader('content-type', 'application/json')
+  // 'other-origin': the same mock as localhost, where fetch would follow without the Bearer header.
+  if (a.location) res.setHeader('location', `http://localhost:${(iam.address() as AddressInfo).port}${res.req.url}`)
+  const body = a.body ?? JSON.stringify(a.scopes ? { customer_id: 7, key_id: 9, scopes: a.scopes.map((scope) => ({ scope })) } : { error: 'x' })
+  res.writeHead(a.status).end(body)
+}
+
+beforeAll(async () => {
+  iam = http.createServer((req, res) => {
+    calls.push({ method: req.method, url: req.url, authorization: req.headers.authorization })
+    if (req.headers.authorization !== `Bearer ${KEY}`) return answer(res, { status: 401 })
+    if (req.method === 'GET' && req.url === '/v1/api_key_entitlements') return answer(res, entitlements)
+    if (req.method === 'DELETE' && req.url === '/v2/authorized_apps/current') {
+      if (typeof revoke === 'object' && revoke.status < 300) entitlements = { status: 401 }
+      return answer(res, revoke)
+    }
+    answer(res, { status: 404 })
+  })
+  await new Promise<void>((resolve) => iam.listen(0, '127.0.0.1', () => resolve()))
+  process.env.PAUBOX_IAM_URL = `http://127.0.0.1:${(iam.address() as AddressInfo).port}`
+  testServer = await createTestServer()
+}, 30000)
+
+afterAll(async () => {
+  await closeTestServer(testServer)
+  iam.closeAllConnections()
+  await new Promise<void>((resolve) => iam.close(() => resolve()))
+})
+
+beforeEach(() => {
+  entitlements = { status: 200, scopes: ['email_api', 'forms'] }
+  revoke = { status: 204, body: '' }
+  calls.length = 0
+  consoleText = []
+  for (const level of ['log', 'warn', 'error', 'info'] as const) {
+    jest.spyOn(console, level).mockImplementation((...args: unknown[]) => {
+      consoleText.push(args.map(String).join(' '))
+    })
+  }
+})
+
+afterEach(() => {
+  jest.restoreAllMocks()
+  expect(consoleText.join('\n')).not.toContain(KEY)
+})
+
+const refresh = async (key = KEY) =>
+  request(testServer.baseUrl)
+    .post('/oauth/token')
+    .type('form')
+    .send({ grant_type: 'refresh_token', refresh_token: await issueRefreshToken(key) })
+
+const revokeToken = (token: string) =>
+  request(testServer.baseUrl).post('/oauth/revoke').type('form').send({ token, token_type_hint: 'refresh_token' })
+
+const entitlementCalls = () => calls.filter((c) => c.url === '/v1/api_key_entitlements')
+const revokeCalls = () => calls.filter((c) => c.url === '/v2/authorized_apps/current')
+
+describe('refresh checks the key with IAM', () => {
+  it('asks api_key_entitlements with the key, and the new access token carries its scopes', async () => {
+    const res = await refresh()
+
+    expect(res.status).toBe(200)
+    expect(res.headers['cache-control']).toBe('no-store')
+    expect(entitlementCalls()).toEqual([{ method: 'GET', url: '/v1/api_key_entitlements', authorization: `Bearer ${KEY}` }])
+    const access = await verifyAccessToken(res.body.access_token)
+    expect(access.apiKey).toBe(KEY)
+    expect(access.scopes).toEqual(['email_api', 'forms'])
+    expect(res.body.refresh_token).toEqual(expect.any(String))
+  })
+
+  it('answers invalid_grant when IAM says the key is gone, so the client signs in again', async () => {
+    entitlements = { status: 401 }
+
+    const res = await refresh()
+
+    expect(res.status).toBe(401)
+    expect(res.body).toEqual({
+      error: 'invalid_grant',
+      error_description: 'The Paubox API key for this connection was revoked or deleted. Connect again.',
+    })
+    expect(res.headers['cache-control']).toBe('no-store')
+  })
+
+  it.each<[string, Answer]>([
+    ['503', { status: 503 }],
+    ['500', { status: 500 }],
+    ['403', { status: 403 }],
+    ['a 200 with no scopes', { status: 200, body: '{}' }],
+    ['a 200 that is not JSON', { status: 200, body: 'oops' }],
+    ['a dropped connection', 'drop'],
+    ['a redirect to another origin, which would drop the key', { status: 307, location: 'other-origin' }],
+  ])('treats %s from IAM as temporary: new tokens with no scopes, never invalid_grant', async (_label: string, a: Answer) => {
+    entitlements = a
+
+    const res = await refresh()
+
+    expect(res.status).toBe(200)
+    const access = await verifyAccessToken(res.body.access_token)
+    expect(access.apiKey).toBe(KEY)
+    expect(access.scopes).toBeUndefined()
+  })
+
+  it('treats an IAM timeout as temporary', async () => {
+    entitlements = 'hang'
+    const res = await refresh()
+    expect(res.status).toBe(200)
+    expect((await verifyAccessToken(res.body.access_token)).scopes).toBeUndefined()
+  }, 15000)
+
+  it('skips the check where IAM is not configured', async () => {
+    const saved = process.env.PAUBOX_IAM_URL
+    delete process.env.PAUBOX_IAM_URL
+    try {
+      const res = await refresh()
+      expect(res.status).toBe(200)
+      expect((await verifyAccessToken(res.body.access_token)).scopes).toBeUndefined()
+      expect(calls).toHaveLength(0)
+    } finally {
+      process.env.PAUBOX_IAM_URL = saved
+    }
+  })
+})
+
+describe('the authorization code grant checks the key too', () => {
+  const exchange = async () =>
+    request(testServer.baseUrl)
+      .post('/oauth/token')
+      .type('form')
+      .send({
+        grant_type: 'authorization_code',
+        code: await signAuthCode({
+          apiKey: KEY,
+          codeChallenge: createHash('sha256').update(VERIFIER).digest('base64url'),
+          redirectUri: REDIRECT,
+        }),
+        code_verifier: VERIFIER,
+        redirect_uri: REDIRECT,
+      })
+
+  it('issues a first access token that already carries the scopes', async () => {
+    entitlements = { status: 200, scopes: ['marketing'] }
+    const res = await exchange()
+    expect(res.status).toBe(200)
+    expect((await verifyAccessToken(res.body.access_token)).scopes).toEqual(['marketing'])
+  })
+
+  it('refuses a key IAM no longer knows', async () => {
+    entitlements = { status: 401 }
+    const res = await exchange()
+    expect(res.status).toBe(401)
+    expect(res.body.error).toBe('invalid_grant')
+    expect(res.body.access_token).toBeUndefined()
+  })
+})
+
+describe('/oauth/revoke', () => {
+  it('is advertised in the discovery document, for public clients', async () => {
+    const res = await request(testServer.baseUrl).get('/.well-known/oauth-authorization-server')
+    expect(res.body.revocation_endpoint).toBe(`${res.body.issuer}/oauth/revoke`)
+    expect(res.body.revocation_endpoint_auth_methods_supported).toEqual(['none'])
+  })
+
+  it.each([
+    ['refresh token', () => issueRefreshToken(KEY)],
+    ['access token', () => signAccessToken({ apiKey: KEY, scopes: ['email_api'] })],
+  ])('revokes the authorized app behind a %s at IAM, with the key as Bearer', async (_label: string, mint: () => Promise<string>) => {
+    const res = await revokeToken(await mint())
+
+    expect(res.status).toBe(200)
+    expect(res.text).toBe('')
+    expect(res.headers['cache-control']).toBe('no-store')
+    expect(revokeCalls()).toEqual([{ method: 'DELETE', url: '/v2/authorized_apps/current', authorization: `Bearer ${KEY}` }])
+  })
+
+  it('ends the connection: the next refresh is invalid_grant', async () => {
+    const refreshToken = await issueRefreshToken(KEY)
+    expect((await revokeToken(refreshToken)).status).toBe(200)
+
+    const res = await request(testServer.baseUrl)
+      .post('/oauth/token')
+      .type('form')
+      .send({ grant_type: 'refresh_token', refresh_token: refreshToken })
+    expect(res.status).toBe(401)
+    expect(res.body.error).toBe('invalid_grant')
+  })
+
+  it.each(['not-a-token', 'eyJhbGciOiJkaXIiLCJlbmMiOiJBMjU2R0NNIn0..a.b.c'])(
+    'answers 200 for a token that is not ours (%s), without calling IAM',
+    async (token: string) => {
+      const res = await revokeToken(token)
+      expect(res.status).toBe(200)
+      expect(calls).toHaveLength(0)
+    },
+  )
+
+  it.each<[string, Answer]>([
+    ['404, a key no authorized app holds', { status: 404 }],
+    ['401, a key already deleted', { status: 401 }],
+  ])('answers 200 when IAM says %s', async (_label: string, a: Answer) => {
+    revoke = a
+    const res = await revokeToken(await issueRefreshToken(KEY))
+    expect(res.status).toBe(200)
+  })
+
+  it.each<[string, Answer]>([
+    ['fails', { status: 500 }],
+    ['is unreachable', 'drop'],
+    ['answers 403', { status: 403 }],
+    ['answers 405', { status: 405 }],
+    ['answers 429', { status: 429 }],
+    ['redirects to another origin', { status: 307, location: 'other-origin' }],
+  ])('answers 503 so the client can retry when IAM %s', async (_label: string, a: Answer) => {
+    revoke = a
+    const res = await revokeToken(await issueRefreshToken(KEY))
+    expect(res.status).toBe(503)
+    expect(res.headers['retry-after']).toBe('30')
+    expect(res.body.error).toBe('temporarily_unavailable')
+  })
+
+  it('answers 503 when IAM times out', async () => {
+    revoke = 'hang'
+    const res = await revokeToken(await issueRefreshToken(KEY))
+    expect(res.status).toBe(503)
+  }, 15000)
+
+  it.each(['access_token', 'refresh_token'])('revokes the app behind an expired %s too', async (type: string) => {
+    const key = createHash('sha256').update(`paubox-mcp-jwe:${process.env.JWT_SECRET}`).digest()
+    const expired = await new EncryptJWT({ type, apiKey: KEY })
+      .setProtectedHeader({ alg: 'dir', enc: 'A256GCM' })
+      .setIssuedAt(Math.floor(Date.now() / 1000) - 7200)
+      .setExpirationTime(Math.floor(Date.now() / 1000) - 3600)
+      .encrypt(key)
+
+    const res = await revokeToken(expired)
+
+    expect(res.status).toBe(200)
+    expect(revokeCalls()).toHaveLength(1)
+  })
+
+  it('answers 200 for an authorization code, without calling IAM', async () => {
+    const code = await signAuthCode({ apiKey: KEY, codeChallenge: 'x', redirectUri: REDIRECT })
+    const res = await revokeToken(code)
+    expect(res.status).toBe(200)
+    expect(calls).toHaveLength(0)
+  })
+
+  it('answers 200 without calling anything where IAM is not configured', async () => {
+    const saved = process.env.PAUBOX_IAM_URL
+    delete process.env.PAUBOX_IAM_URL
+    try {
+      const res = await revokeToken(await issueRefreshToken(KEY))
+      expect(res.status).toBe(200)
+      expect(calls).toHaveLength(0)
+    } finally {
+      process.env.PAUBOX_IAM_URL = saved
+    }
+  })
+
+  it('answers invalid_request without a token', async () => {
+    const res = await request(testServer.baseUrl).post('/oauth/revoke').type('form').send({})
+    expect(res.status).toBe(400)
+    expect(res.body.error).toBe('invalid_request')
+  })
+})
+
+describe('tools/list follows the key\'s scopes', () => {
+  const ALL = (expectedTools as string[]).slice().sort()
+  const OPEN = ['get_form', 'submit_feedback', 'submit_form']
+
+  const rpc = async (token: string, method: string, params?: unknown) => {
+    const res = await request(testServer.baseUrl)
+      .post('/mcp')
+      .set('Content-Type', 'application/json')
+      .set('Accept', 'application/json, text/event-stream')
+      .set('Authorization', `Bearer ${token}`)
+      .send({ jsonrpc: '2.0', id: 1, method, params })
+    expect(res.status).toBe(200)
+    return JSON.parse(res.text.match(/data: (.+)/)![1])
+  }
+  const listed = async (scopes?: string[]) => {
+    const body = await rpc(await signAccessToken({ apiKey: KEY, scopes }), 'tools/list')
+    return (body.result.tools as Array<{ name: string }>).map((t) => t.name).sort()
+  }
+
+  const FORMS_TOOLS = [
+    'list_forms', 'create_form', 'update_form', 'archive_form', 'unarchive_form', 'copy_form',
+    'get_form_stats', 'list_form_submissions', 'export_submissions_csv', 'export_submission_pdf',
+  ]
+  const WEBHOOK_TOOLS = [
+    'list_webhook_endpoints', 'create_webhook_endpoint', 'get_webhook_endpoint',
+    'update_webhook_endpoint', 'delete_webhook_endpoint',
+  ]
+  const CONFIG_TOOLS = ['pull_project_config', 'plan_project_config', 'apply_project_config']
+  const FULL_ACCESS_TOOLS = ['add_sending_domain', 'delete_sending_domain']
+
+  it('lists only forms, webhook and credential-free tools for forms', async () => {
+    expect(await listed(['forms'])).toEqual([...FORMS_TOOLS, ...WEBHOOK_TOOLS, ...OPEN].sort())
+  })
+
+  it('lists email and marketing tools for email_api, which both APIs accept, but no forms management', async () => {
+    const names = await listed(['email_api'])
+    expect(names).toEqual(expect.arrayContaining(['send_secure_email', 'list_subscribers', 'list_received_emails', ...WEBHOOK_TOOLS, ...CONFIG_TOOLS, ...OPEN]))
+    for (const hidden of [...FORMS_TOOLS, ...FULL_ACCESS_TOOLS]) expect(names).not.toContain(hidden)
+    expect(names).toEqual(ALL.filter((t) => !FORMS_TOOLS.includes(t) && !FULL_ACCESS_TOOLS.includes(t)))
+  })
+
+  it('lists email and marketing tools for marketing, but not webhooks or paubox.toml, which need email_api', async () => {
+    const names = await listed(['marketing'])
+    expect(names).toEqual(expect.arrayContaining(['send_secure_email', 'check_email_status', 'list_subscribers', 'get_campaign_analytics', ...OPEN]))
+    for (const hidden of [...FORMS_TOOLS, ...WEBHOOK_TOOLS, ...CONFIG_TOOLS, ...FULL_ACCESS_TOOLS]) expect(names).not.toContain(hidden)
+  })
+
+  it.each([[[]], [['inbound_security']]])('lists only the credential-free tools for scopes %j', async (scopes: string[]) => {
+    expect(await listed(scopes)).toEqual(OPEN)
+  })
+
+  it.each([[['full_access', 'email_api', 'marketing', 'forms']], [['full_access']]])(
+    'lists every tool for a full-access key, with or without the product scopes IAM adds (%j)',
+    async (scopes: string[]) => {
+      expect(await listed(scopes)).toEqual(ALL)
+    },
+  )
+
+  it('lists every tool when the token carries no scopes (older tokens, IAM unavailable)', async () => {
+    expect(await listed(undefined)).toEqual(ALL)
+  })
+
+  it('refuses a call to a tool the scopes leave out', async () => {
+    const body = await rpc(await signAccessToken({ apiKey: KEY, scopes: ['forms'] }), 'tools/call', {
+      name: 'send_secure_email',
+      arguments: { from: 'a@b.co', to: 'c@d.co', subject: 's', text: 't' },
+    })
+    expect(JSON.stringify(body)).toContain('Tool send_secure_email disabled')
+    expect(calls).toHaveLength(0)
+  })
+})
+
+describe('TOOL_SCOPES', () => {
+  it('names a scope rule for exactly the tools in tools.json', () => {
+    expect([...TOOL_SCOPES.keys()].sort()).toEqual((expectedTools as string[]).slice().sort())
+  })
+
+  it('refuses to register a tool with no scope rule, so a new tool must be placed', () => {
+    const server: { tool: (name: string) => { disable(): void } } = { tool: () => ({ disable() {} }) }
+    limitToolsToScopes(server, ['email_api'])
+    expect(() => server.tool('brand_new_tool')).toThrow('has no entry in TOOL_SCOPES')
+  })
+})

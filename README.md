@@ -90,6 +90,10 @@ Only an admin of the account can approve. Other users are told to ask an admin.
 
 Each approval creates a new API key named like "Claude (MCP), connected Dec 9, 2026 by Pat Lee". You can see and delete it in [Settings › API Keys](https://next.paubox.com/settings/api_keys); deleting it revokes that connection's access. Reconnecting creates another key and doesn't replace the old one, so delete keys you no longer use.
 
+- **Tools follow the scopes you approved.** A connection lists only the tools its key's scopes can use. Email API or Marketing lists the email, domain, receiving and marketing tools (the Email and Marketing APIs accept either); Forms lists the forms management tools; webhook tools need Email API or Forms, and paubox.toml tools need Email API. Adding and deleting a sending domain need a full-access key, which sign-in never grants. `get_form`, `submit_form` and `submit_feedback` are always listed. A key set with the `x-paubox-api-key` header, or given to the stdio package, lists every tool.
+- **Disconnecting can revoke the key.** If your client revokes its token when it disconnects (at `/oauth/revoke`, advertised as `revocation_endpoint`), the server asks Paubox to revoke that connection and delete its key.
+- **A deleted key ends the connection.** Access tokens last an hour, and each refresh checks the key with Paubox; once it's deleted, the client is asked to sign in again. If Paubox can't be reached, the refresh still succeeds and the check runs at the next one.
+
 Sign-in works with claude.ai, Claude Desktop, ChatGPT, Cursor and Claude Code when it connects to the hosted server (`claude mcp add --transport http paubox https://mcp.paubox.com/mcp`).
 
 #### Claude.ai — Claude Connectors (recommended)
@@ -346,7 +350,15 @@ That docs page was wrong about the auth header. Send Paubox feedback about it.
 `tools.json` is the manifest of every tool this server exposes. A test in
 `__tests__/mcp-server.test.ts` calls `tools/list` and asserts the live set
 matches it exactly, so adding or removing a tool fails CI until the manifest is
-updated in the same change.
+updated in the same change. That test connects with the `x-paubox-api-key`
+header, which carries no scopes, so it sees the full set; a signed-in
+connection lists only the tools its key's scopes allow.
+
+A new tool also needs a scope rule in `TOOL_SCOPES` (`lib/tool-scopes.ts`):
+the scopes any one of which can use it, or none for a credential-free tool.
+Registration throws for a tool with no rule, and
+`__tests__/authorized-app-keys.test.ts` checks the table names exactly the
+tools in `tools.json`.
 
 A new tool also needs an entry in `TOOL_ANNOTATIONS` (`src/tool-annotations.ts`).
 Registration throws for a tool with no entry, so the server won't start and

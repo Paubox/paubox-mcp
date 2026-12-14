@@ -8,6 +8,7 @@ import {
   signAccessToken,
   verifyAuthCode,
 } from '../../../lib/oauth-jwt'
+import { checkApiKey } from '../../../lib/iam-keys'
 
 // RFC 6749 §5.1 / OAuth 2.1: any response containing tokens (or token errors)
 // must be uncacheable.
@@ -39,6 +40,18 @@ function tokenResponse(accessToken: string, refreshToken: string): Response {
     },
     { headers: NO_STORE_HEADERS },
   )
+}
+
+// ADR-054 §6: every grant asks IAM about the key, so a revoked app signs in
+// again and its token lists only the tools its scopes can use.
+async function issueTokens(apiKey: string): Promise<Response> {
+  const check = await checkApiKey(apiKey)
+  if (check.kind === 'revoked') {
+    return errorJson('invalid_grant', 'The Paubox API key for this connection was revoked or deleted. Connect again.', 401)
+  }
+  // When IAM can't say, the token carries no scopes: every tool is listed, and each service still checks the key.
+  const scopes = check.kind === 'live' ? { scopes: check.scopes } : {}
+  return tokenResponse(await signAccessToken({ apiKey, ...scopes }), await issueRefreshToken(apiKey))
 }
 
 export async function POST(request: Request) {
@@ -82,9 +95,7 @@ export async function POST(request: Request) {
 
     markAuthCodeConsumed(authCodePayload.jti)
 
-    const accessToken = await signAccessToken({ apiKey: authCodePayload.apiKey })
-    const refreshToken = await issueRefreshToken(authCodePayload.apiKey)
-    return tokenResponse(accessToken, refreshToken)
+    return issueTokens(authCodePayload.apiKey)
   }
 
   if (grantType === 'refresh_token') {
@@ -96,9 +107,7 @@ export async function POST(request: Request) {
       return errorJson('invalid_grant', 'Refresh token is invalid or expired', 401)
     }
 
-    const accessToken = await signAccessToken({ apiKey: creds.apiKey })
-    const newRefreshToken = await issueRefreshToken(creds.apiKey)
-    return tokenResponse(accessToken, newRefreshToken)
+    return issueTokens(creds.apiKey)
   }
 
   return errorJson(
