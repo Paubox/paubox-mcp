@@ -1,5 +1,6 @@
 import * as Sentry from '@sentry/nextjs'
 import { type NextRequest } from 'next/server'
+import { messagePage, redirectToClient } from '../../../lib/client-redirect'
 import { openSignIn, signAuthCode } from '../../../lib/oauth-jwt'
 import { getPublicOrigin } from '../../../lib/origin'
 import {
@@ -21,9 +22,8 @@ export async function GET(request: NextRequest) {
   // Without a matching cookie we can't tell where to send the user, and a
   // code we didn't start must not be redeemed.
   if (!config || !flow || params.get('state') !== flow.state) {
-    return new Response('Sign-in expired. Return to your app and connect again.', {
-      status: 400,
-      headers: { 'Content-Type': 'text/plain; charset=utf-8', 'Set-Cookie': clearCookie },
+    return messagePage(400, 'Sign-in expired', ['Return to your app and connect again.'], undefined, {
+      'Set-Cookie': clearCookie,
     })
   }
 
@@ -50,13 +50,9 @@ export async function GET(request: NextRequest) {
     }
   }
 
-  return new Response(null, {
-    status: 302,
-    headers: {
-      Location: target.toString(),
-      'Set-Cookie': clearCookie,
-      'Cache-Control': 'no-store',
-      'Referrer-Policy': 'no-referrer',
-    },
+  return redirectToClient(target, flow.client, {
+    'Set-Cookie': clearCookie,
+    'Cache-Control': 'no-store',
+    'Referrer-Policy': 'no-referrer',
   })
 }

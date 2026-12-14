@@ -427,11 +427,17 @@ describe('/oauth/authorize — ChatGPT, Cursor and Claude desktop callbacks', ()
     ['ChatGPT', CHATGPT_REDIRECT],
     ['Cursor', CURSOR_REDIRECT],
     ['Claude Code in the desktop app', CLAUDE_DESKTOP_REDIRECT],
-  ])('redirects the code and iss to %s, and the code redeems for a token there', async (_client: string, redirectUri: string) => {
+  ])('sends the code and iss to %s, and the code redeems for a token there', async (_client: string, redirectUri: string) => {
     const res = await approve(redirectUri)
 
-    expect(res.status).toBe(302)
-    const callback = new URL(res.headers['location'] as string)
+    // An https callback gets a 302; the claude:// app link gets a page that opens it.
+    const appLink = redirectUri.startsWith('claude:')
+    expect(res.status).toBe(appLink ? 200 : 302)
+    const callback = new URL(
+      appLink
+        ? JSON.parse(/window\.location\.href = (.+?)<\/script>/.exec(res.text)![1])
+        : (res.headers['location'] as string),
+    )
     // origin is "null" for a custom scheme such as claude://
     expect(`${callback.protocol}//${callback.host}${callback.pathname}`).toBe(redirectUri)
     expect(callback.searchParams.get('iss')).toBe(await metadataIssuer())

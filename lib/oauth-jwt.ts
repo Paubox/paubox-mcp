@@ -100,6 +100,8 @@ export interface SignInFlow {
   clientState: string
   /** The MCP client's PKCE challenge, bound into the auth code we issue. */
   codeChallenge: string
+  /** The client the callback maps to (claude, chatgpt, ...), named on the page after an app-link callback. */
+  client?: string
 }
 
 export const SIGN_IN_TTL_SECONDS = 10 * 60

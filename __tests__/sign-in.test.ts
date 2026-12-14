@@ -13,6 +13,7 @@ import { createHash } from 'crypto'
 import http from 'http'
 import type { AddressInfo } from 'net'
 import request from 'supertest'
+import { redirectToClient } from '../lib/client-redirect'
 import { verifyAccessToken } from '../lib/oauth-jwt'
 import { cancelTarget, closeTestServer, createTestServer, type TestServer } from './test-helpers'
 
@@ -98,14 +99,37 @@ function setCookie(res: request.Response): string | undefined {
 }
 
 /** Start sign-in as the browser would; returns what the approval page receives. */
-async function beginSignIn(redirectUri = CLAUDE_REDIRECT) {
-  const res = await startSignIn(redirectUri)
+async function beginSignIn(redirectUri = CLAUDE_REDIRECT, overrides: Record<string, string> = {}) {
+  const res = await startSignIn(redirectUri, overrides)
   const approval = new URL(res.headers['location'] as string)
   return {
     cookie: setCookie(res)!.split(';')[0],
     state: approval.searchParams.get('state')!,
     challenge: approval.searchParams.get('code_challenge')!,
   }
+}
+
+const unescapeHtml = (s: string) =>
+  s.replace(/&quot;/g, '"').replace(/&#39;/g, "'").replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&amp;/g, '&')
+
+/** The URL a hand-off page's script opens and its link points at, and its CSP nonce. */
+function handOff(res: request.Response) {
+  const script = /<script nonce="([^"]+)">window\.location\.href = (.+?)<\/script>/.exec(res.text)!
+  const link = /<a class="open" href="([^"]*)">/.exec(res.text)!
+  return { nonce: script[1], scriptUrl: JSON.parse(script[2]) as string, linkUrl: unescapeHtml(link[1]) }
+}
+
+function expectHandOffHeaders(res: request.Response, nonce: string) {
+  expect(res.status).toBe(200)
+  expect(res.headers['content-type']).toBe('text/html; charset=utf-8')
+  expect(res.headers['cache-control']).toBe('no-store')
+  expect(res.headers['referrer-policy']).toBe('no-referrer')
+  expect(res.headers['x-frame-options']).toBe('DENY')
+  const csp = res.headers['content-security-policy'] as string
+  expect(csp).toContain(`script-src 'nonce-${nonce}'`)
+  expect(csp).toContain("default-src 'none'")
+  expect(csp).toContain("frame-ancestors 'none'")
+  expect(csp).not.toContain('unsafe-inline')
 }
 
 function callback(query: Record<string, string>, cookie?: string) {
@@ -249,16 +273,23 @@ describe('/oauth/callback', () => {
     expect(token.body.access_token).toBeUndefined()
   })
 
-  it('delivers to Claude Code\'s desktop callback (claude://), and the code exchanges for a token there', async () => {
+  it('hands Claude desktop\'s claude:// callback a page that opens the app, and its code exchanges for a token', async () => {
     const flow = await beginSignIn(CLAUDE_DESKTOP_REDIRECT)
     grants.set('grant-desktop', flow.challenge)
 
     const res = await callback({ code: 'grant-desktop', state: flow.state }, flow.cookie)
 
-    expect(res.status).toBe(302)
-    const target = new URL(res.headers['location'] as string)
+    const page = handOff(res)
+    expectHandOffHeaders(res, page.nonce)
+    expect(setCookie(res)).toMatch(new RegExp(`^${COOKIE_NAME}=; Path=/; Max-Age=0;`))
+    expect(res.text).toContain('Connected to Paubox')
+    expect(res.text).toContain('Return to Claude to continue. You can close this tab.')
+    expect(res.text).toContain('>Open Claude</a>')
+    expect(page.linkUrl).toBe(page.scriptUrl)
+    const target = new URL(page.scriptUrl)
     // origin is "null" for a custom scheme such as claude://
     expect(`${target.protocol}//${target.host}${target.pathname}`).toBe(CLAUDE_DESKTOP_REDIRECT)
+    expect([...target.searchParams.keys()].sort()).toEqual(['code', 'iss', 'state'])
     expect(target.searchParams.get('state')).toBe('client-state')
     expect(target.searchParams.get('iss')).toBe(await metadataIssuer())
 
@@ -275,15 +306,89 @@ describe('/oauth/callback', () => {
     expect((await verifyAccessToken(token.body.access_token)).apiKey).toBe('pk_signed_in_grant-desktop')
   })
 
-  it('returns access_denied to Claude Code\'s desktop callback when the user cancels', async () => {
+  it('hands Claude desktop a "Connection canceled" page carrying access_denied when the user cancels', async () => {
     const flow = await beginSignIn(CLAUDE_DESKTOP_REDIRECT)
 
     const res = await callback({ error: 'access_denied', state: flow.state }, flow.cookie)
 
-    const target = new URL(res.headers['location'] as string)
+    const page = handOff(res)
+    expectHandOffHeaders(res, page.nonce)
+    expect(res.text).toContain('Connection canceled')
+    expect(res.text).toContain('Return to Claude to continue. You can close this tab.')
+    expect(page.linkUrl).toBe(page.scriptUrl)
+    const target = new URL(page.scriptUrl)
     expect(`${target.protocol}//${target.host}${target.pathname}`).toBe(CLAUDE_DESKTOP_REDIRECT)
-    expect(target.searchParams.get('error')).toBe('access_denied')
+    expect(Object.fromEntries(target.searchParams)).toEqual({
+      error: 'access_denied',
+      state: 'client-state',
+      iss: await metadataIssuer(),
+    })
     expect(redeems).toHaveLength(0)
+  })
+
+  it('hands Claude desktop the error when IAM fails', async () => {
+    const flow = await beginSignIn(CLAUDE_DESKTOP_REDIRECT)
+    iamStatusOverride = 500
+
+    const res = await callback({ code: 'grant-x', state: flow.state }, flow.cookie)
+
+    const page = handOff(res)
+    expectHandOffHeaders(res, page.nonce)
+    expect(res.text).toContain('Could not connect to Paubox')
+    expect(res.text).toContain('Paubox could not finish signing you in. Connect again.')
+    expect(new URL(page.scriptUrl).searchParams.get('error')).toBe('server_error')
+    expect(new URL(page.scriptUrl).searchParams.get('code')).toBeNull()
+  })
+
+  it('escapes a hostile client state in both the script and the link', async () => {
+    const hostile = `"'</script><script>alert(1)</script><a href="x">&amp;`
+    const flow = await beginSignIn(CLAUDE_DESKTOP_REDIRECT, { state: hostile })
+    grants.set('grant-hostile', flow.challenge)
+
+    const res = await callback({ code: 'grant-hostile', state: flow.state }, flow.cookie)
+
+    expect(res.text).not.toContain('<script>alert(1)')
+    expect(res.text).not.toContain('<a href="x">')
+    const page = handOff(res)
+    expect(new URL(page.scriptUrl).searchParams.get('state')).toBe(hostile)
+    expect(page.linkUrl).toBe(page.scriptUrl)
+  })
+
+  it('still sends an http loopback callback a plain 302', async () => {
+    const flow = await beginSignIn('http://localhost:33418/callback')
+    grants.set('grant-loopback', flow.challenge)
+
+    const res = await callback({ code: 'grant-loopback', state: flow.state }, flow.cookie)
+
+    expect(res.status).toBe(302)
+    const target = new URL(res.headers['location'] as string)
+    expect(`${target.origin}${target.pathname}`).toBe('http://localhost:33418/callback')
+    expect(target.searchParams.get('code')).toBeTruthy()
+    expect(res.text).toBe('')
+  })
+
+  it('names "your app" when the flow doesn\'t say which client it was', () => {
+    const res = redirectToClient(new URL('claude://claude.ai/mcp-auth-callback/sdk?code=c'), undefined)
+    expect(res.status).toBe(200)
+    return res.text().then((html) => {
+      expect(html).toContain('Return to your app to continue. You can close this tab.')
+      expect(html).toContain('>Open your app</a>')
+    })
+  })
+
+  it('hands the paste-a-key fallback\'s code to Claude desktop with the same page', async () => {
+    const res = await withoutEnv('PAUBOX_IAM_URL', () =>
+      request(testServer.baseUrl)
+        .post('/oauth/authorize')
+        .type('form')
+        .send({ ...clientParams(CLAUDE_DESKTOP_REDIRECT), apiKey: 'pk_test_valid_api_key_1234567890' }),
+    )
+
+    const page = handOff(res)
+    expectHandOffHeaders(res, page.nonce)
+    expect(res.text).toContain('Connected to Paubox')
+    expect(new URL(page.scriptUrl).searchParams.get('code')).toBeTruthy()
+    expect(new URL(page.scriptUrl).searchParams.get('state')).toBe('client-state')
   })
 
   it('returns access_denied to the client when the user cancels on the approval page', async () => {
@@ -331,14 +436,15 @@ describe('/oauth/callback', () => {
     expect(redeems).toHaveLength(1)
   })
 
-  const EXPIRED = 'Sign-in expired. Return to your app and connect again.'
+  const EXPIRED = 'Return to your app and connect again.'
   const CLEARED = new RegExp(`^${COOKIE_NAME}=; Path=/; Max-Age=0;`)
 
   it('refuses a callback without the sign-in cookie and never calls IAM', async () => {
     const flow = await beginSignIn()
     const res = await callback({ code: 'grant-1', state: flow.state })
     expect(res.status).toBe(400)
-    expect(res.text).toBe(EXPIRED)
+    expect(res.text).toContain('Sign-in expired')
+    expect(res.text).toContain(EXPIRED)
     expect(setCookie(res)).toMatch(CLEARED)
     expect(redeems).toHaveLength(0)
   })
@@ -348,7 +454,8 @@ describe('/oauth/callback', () => {
     const other = await beginSignIn()
     const res = await callback({ code: 'grant-1', state: other.state }, flow.cookie)
     expect(res.status).toBe(400)
-    expect(res.text).toBe(EXPIRED)
+    expect(res.text).toContain('Sign-in expired')
+    expect(res.text).toContain(EXPIRED)
     expect(setCookie(res)).toMatch(CLEARED)
     expect(redeems).toHaveLength(0)
   })

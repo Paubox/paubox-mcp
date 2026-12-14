@@ -1,5 +1,6 @@
 import { type NextRequest } from 'next/server'
 import { sealSignIn, signAuthCode, SIGN_IN_TTL_SECONDS } from '../../../lib/oauth-jwt'
+import { redirectToClient } from '../../../lib/client-redirect'
 import { getPublicOrigin } from '../../../lib/origin'
 import { checkPauboxCredentials } from '../../../lib/paubox-credentials'
 import {
@@ -238,12 +239,13 @@ async function startSignIn(
 ): Promise<Response> {
   const pkce = newPkcePair()
   const signInState = newState()
-  const cookie = await sealSignIn({ verifier: pkce.verifier, state: signInState, redirectUri, clientState, codeChallenge })
+  const client = ALLOWED_REDIRECT_URIS.get(redirectUri) ?? 'local'
+  const cookie = await sealSignIn({ verifier: pkce.verifier, state: signInState, redirectUri, clientState, codeChallenge, client })
   // ponytail: one cookie per browser, so a second concurrent sign-in replaces the first.
   return new Response(null, {
     status: 302,
     headers: {
-      Location: buildApprovalUrl(config, ALLOWED_REDIRECT_URIS.get(redirectUri) ?? 'local', pkce.challenge, signInState),
+      Location: buildApprovalUrl(config, client, pkce.challenge, signInState),
       'Set-Cookie': signInCookie(cookie, SIGN_IN_TTL_SECONDS),
       'Cache-Control': 'no-store',
     },
@@ -345,5 +347,5 @@ export async function POST(request: NextRequest) {
   if (state) callbackUrl.searchParams.set('state', state)
   callbackUrl.searchParams.set('iss', issuer)
 
-  return Response.redirect(callbackUrl.toString(), 302)
+  return redirectToClient(callbackUrl, ALLOWED_REDIRECT_URIS.get(redirectUri))
 }
