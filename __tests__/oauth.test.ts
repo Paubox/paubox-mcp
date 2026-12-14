@@ -15,7 +15,6 @@ process.env.PAUBOX_API_KEY = 'test-key'
 import { createHash, randomUUID } from 'crypto'
 import { EncryptJWT, jwtDecrypt } from 'jose'
 import request from 'supertest'
-import { runInNewContext } from 'vm'
 import {
   ACCESS_TOKEN_TTL_SECONDS,
   signAccessToken,
@@ -23,7 +22,7 @@ import {
   verifyAccessToken,
   verifyAuthCode,
 } from '../lib/oauth-jwt'
-import { createTestServer, closeTestServer, TestServer } from './test-helpers'
+import { cancelTarget, createTestServer, closeTestServer, TestServer } from './test-helpers'
 
 let testServer: TestServer
 
@@ -330,16 +329,6 @@ async function metadataIssuer(headers: Record<string, string> = {}): Promise<str
     .get('/.well-known/oauth-authorization-server')
     .set(headers)
   return JSON.parse(res.text).issuer
-}
-
-// Runs the form's inline Cancel handler against a stub window and returns where
-// it would send the browser.
-function cancelTarget(html: string): URL {
-  const start = html.indexOf('<script>') + '<script>'.length
-  const script = html.slice(start, html.indexOf('</script>', start))
-  const window = { location: { href: '' } }
-  runInNewContext(`${script}\nhandleCancel()`, { window, URL })
-  return new URL(window.location.href)
 }
 
 function approve(redirectUri: string, headers: Record<string, string> = {}) {

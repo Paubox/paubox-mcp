@@ -1,6 +1,5 @@
-// "Sign in with Paubox" through the real routes: the authorize page offers it,
-// POST method=sign_in sends the browser to the approval page, and
-// /oauth/callback redeems IAM's one-time code for a key and hands the MCP
+// "Sign in with Paubox" through the real routes: GET /oauth/authorize sends the
+// browser straight to the approval page, and /oauth/callback redeems IAM's one-time code for a key and hands the MCP
 // client an ordinary auth code. IAM is a local mock that checks PKCE.
 
 process.env.JWT_SECRET = 'test-jwt-secret-for-sign-in-tests-32-chars'
@@ -15,7 +14,7 @@ import http from 'http'
 import type { AddressInfo } from 'net'
 import request from 'supertest'
 import { verifyAccessToken } from '../lib/oauth-jwt'
-import { closeTestServer, createTestServer, type TestServer } from './test-helpers'
+import { cancelTarget, closeTestServer, createTestServer, type TestServer } from './test-helpers'
 
 const CLAUDE_REDIRECT = 'https://claude.ai/api/mcp/auth_callback'
 const CHATGPT_REDIRECT = 'https://chatgpt.com/connector_platform_oauth_redirect'
@@ -90,9 +89,8 @@ const clientParams = (redirectUri: string) => ({
 
 function startSignIn(redirectUri = CLAUDE_REDIRECT, overrides: Record<string, string> = {}) {
   return request(testServer.baseUrl)
-    .post('/oauth/authorize')
-    .type('form')
-    .send({ ...clientParams(redirectUri), method: 'sign_in', ...overrides })
+    .get('/oauth/authorize')
+    .query({ ...clientParams(redirectUri), ...overrides })
 }
 
 function setCookie(res: request.Response): string | undefined {
@@ -121,28 +119,9 @@ async function metadataIssuer(): Promise<string> {
 }
 
 describe('/oauth/authorize — Sign in with Paubox', () => {
-  it('offers sign-in above the API key form when sign-in is configured', async () => {
-    const res = await request(testServer.baseUrl).get('/oauth/authorize').query(clientParams(CLAUDE_REDIRECT))
-
-    expect(res.status).toBe(200)
-    expect(res.text).toContain('<input type="hidden" name="method" value="sign_in">')
-    expect(res.text).toContain('Or use an API key')
-    expect(res.text.indexOf('Sign In with Paubox')).toBeLessThan(res.text.indexOf('name="apiKey"'))
-  })
-
-  it('shows only the API key form when sign-in is not configured', async () => {
-    const res = await withoutEnv('PAUBOX_IAM_URL', () =>
-      request(testServer.baseUrl).get('/oauth/authorize').query(clientParams(CLAUDE_REDIRECT)),
-    )
-
-    expect(res.status).toBe(200)
-    expect(res.text).not.toContain('Sign In with Paubox')
-    expect(res.text).not.toContain('Or use an API key')
-    expect(res.text).toContain('name="apiKey"')
-  })
-
-  it('sends the browser to the approval page with our own PKCE challenge and state, and sets the sign-in cookie', async () => {
-    const res = await startSignIn()
+  it('sends the browser straight to the approval page with our own PKCE challenge and state, and sets the sign-in cookie', async () => {
+    // A client's link is a cross-site navigation, and that is the normal way in.
+    const res = await startSignIn().set('Sec-Fetch-Site', 'cross-site')
 
     expect(res.status).toBe(302)
     expect(res.headers['cache-control']).toBe('no-store')
@@ -156,6 +135,7 @@ describe('/oauth/authorize — Sign in with Paubox', () => {
     expect(setCookie(res)).toMatch(
       new RegExp(`^${COOKIE_NAME}=[\\w.-]+; Path=/; Max-Age=600; HttpOnly; Secure; SameSite=Lax$`),
     )
+    expect(res.text).toBe('')
     expect(redeems).toHaveLength(0)
   })
 
@@ -171,36 +151,52 @@ describe('/oauth/authorize — Sign in with Paubox', () => {
     expect(new URL(res.headers['location'] as string).searchParams.get('client')).toBe(client)
   })
 
-  it('refuses a callback outside the allowlist before starting sign-in', async () => {
-    const res = await startSignIn('https://evil.example.com/callback')
+  it.each([
+    ['a response_type other than code', { response_type: 'token' }, 'unsupported_response_type'],
+    ['no response_type', { response_type: '' }, 'unsupported_response_type'],
+    ['a callback outside the allowlist', { redirect_uri: 'https://evil.example.com/callback' }, 'invalid_redirect_uri'],
+    ['a callback that is not a URL', { redirect_uri: 'not a url' }, 'invalid_redirect_uri'],
+    ['an https localhost callback', { redirect_uri: 'https://localhost:3000/cb' }, 'invalid_redirect_uri'],
+    ['no PKCE challenge', { code_challenge: '' }, 'invalid_request'],
+    ['the plain PKCE method', { code_challenge_method: 'plain' }, 'invalid_request'],
+  ])('refuses %s before starting sign-in', async (_label: string, overrides: Record<string, string>, error: string) => {
+    const res = await startSignIn(CLAUDE_REDIRECT, overrides)
     expect(res.status).toBe(400)
-    expect(res.text).toBe('invalid_redirect_uri')
+    expect(res.text).toBe(error)
+    expect(res.headers['location']).toBeUndefined()
     expect(setCookie(res)).toBeUndefined()
   })
 
-  it('refuses a sign-in posted from another site', async () => {
-    const res = await startSignIn().set('Sec-Fetch-Site', 'cross-site')
-    expect(res.status).toBe(403)
-    expect(setCookie(res)).toBeUndefined()
-  })
+  it('refuses a pasted API key when sign-in is configured, and issues no code', async () => {
+    const res = await request(testServer.baseUrl)
+      .post('/oauth/authorize')
+      .type('form')
+      .send({ ...clientParams(CLAUDE_REDIRECT), apiKey: 'pk_test_valid_api_key_1234567890' })
 
-  it('starts a sign-in posted from its own page', async () => {
-    const res = await startSignIn().set('Sec-Fetch-Site', 'same-origin')
-    expect(res.status).toBe(302)
-  })
-
-  it('refuses a sign-in without PKCE', async () => {
-    const res = await startSignIn(CLAUDE_REDIRECT, { code_challenge: '' })
     expect(res.status).toBe(400)
-    expect(res.text).toBe('invalid_request')
+    expect(res.text).toBe('sign_in_required')
+    expect(res.headers['location']).toBeUndefined()
   })
 
-  it('returns sign_in_unavailable when sign-in is not configured', async () => {
-    const res = await withoutEnv('PAUBOX_SIGN_IN_APPROVAL_URL', () => startSignIn())
-    expect(res.status).toBe(400)
-    expect(res.text).toBe('sign_in_unavailable')
-    expect(setCookie(res)).toBeUndefined()
-  })
+  it.each(['PAUBOX_IAM_URL', 'PAUBOX_SIGN_IN_APPROVAL_URL'])(
+    'shows the API key form, with Cancel, when %s is unset',
+    async (name: string) => {
+      const res = await withoutEnv(name, () =>
+        request(testServer.baseUrl).get('/oauth/authorize').query(clientParams(CLAUDE_REDIRECT)),
+      )
+
+      expect(res.status).toBe(200)
+      expect(res.text).toContain('name="apiKey"')
+      expect(res.text).not.toContain('Sign In with Paubox')
+      expect(res.text).not.toContain('Or use an API key')
+      expect(setCookie(res)).toBeUndefined()
+      const target = cancelTarget(res.text)
+      expect(`${target.origin}${target.pathname}`).toBe(CLAUDE_REDIRECT)
+      expect(target.searchParams.get('error')).toBe('access_denied')
+      expect(target.searchParams.get('state')).toBe('client-state')
+      expect(target.searchParams.get('iss')).toBe(await metadataIssuer())
+    },
+  )
 })
 
 describe('/oauth/callback', () => {
@@ -236,6 +232,21 @@ describe('/oauth/callback', () => {
       })
     expect(token.status).toBe(200)
     expect((await verifyAccessToken(token.body.access_token)).apiKey).toBe('pk_signed_in_grant-1')
+  })
+
+  it('issues a code that exchanges only with the client\'s own PKCE verifier', async () => {
+    const flow = await beginSignIn()
+    grants.set('grant-pkce', flow.challenge)
+    const res = await callback({ code: 'grant-pkce', state: flow.state }, flow.cookie)
+    const code = new URL(res.headers['location'] as string).searchParams.get('code')
+
+    const token = await request(testServer.baseUrl)
+      .post('/oauth/token')
+      .type('form')
+      .send({ grant_type: 'authorization_code', code, code_verifier: 'another-verifier-0123456789-0123456789-01234', redirect_uri: CLAUDE_REDIRECT })
+    expect(token.status).toBe(401)
+    expect(token.body.error).toBe('invalid_grant')
+    expect(token.body.access_token).toBeUndefined()
   })
 
   it('delivers to Claude Code\'s desktop callback (claude://), and the code exchanges for a token there', async () => {
