@@ -214,8 +214,10 @@ describe('Paubox MCP Server', () => {
           .send({ jsonrpc: '2.0', id: 103, method: 'tools/list' });
         const tools: Array<{ name: string; inputSchema: { required?: string[] } }> = parseSse(list.text).result.tools;
         const send = tools.find((tool) => tool.name === 'send_broadcast');
-        expect(send?.inputSchema.required).toEqual(['broadcast_id', 'expected_recipients_count']);
-        for (const name of ['list_contacts', 'link_form_to_segment', 'send_event', 'get_broadcast_metrics', 'list_automations', 'list_suppressions']) {
+        expect(send?.inputSchema.required).toEqual(['broadcast_id', 'expected_recipients_count', 'confirmation_token']);
+        const recipients = tools.find((tool) => tool.name === 'list_broadcast_recipients');
+        expect(recipients?.inputSchema.required).toEqual(['broadcast_id', 'type']);
+        for (const name of ['list_contacts', 'manage_segment', 'send_event', 'get_broadcast_metrics', 'list_automations', 'list_suppressions']) {
           expect(tools.map((tool) => tool.name)).toContain(name);
         }
 
@@ -228,10 +230,10 @@ describe('Paubox MCP Server', () => {
             jsonrpc: '2.0',
             id: 104,
             method: 'tools/call',
-            params: { name: 'get_broadcast', arguments: { broadcast_id: '../settings' } },
+            params: { name: 'list_broadcasts', arguments: { broadcast_id: '../settings' } },
           });
         expect(res.statusCode).toBe(200);
-        expect(parseSse(res.text).result.content[0].text).toBe('Failed to get broadcast: broadcast_id must be a UUID.');
+        expect(parseSse(res.text).result.content[0].text).toBe('Failed to list broadcasts: broadcast_id must be a UUID.');
       });
 
       it('should not expose campaign sending or bulk deletion tools', async () => {

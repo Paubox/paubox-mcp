@@ -710,7 +710,7 @@ const mcpHandler = createMcpHandler(
         recipient: z.string().optional().describe("Comma-separated email addresses that receive submission notifications"),
         signable: z.boolean().optional().describe("Whether the form collects a signature"),
         signatureConfirmationLabel: z.string().optional().describe("Label shown next to the signature confirmation checkbox"),
-        subscriptionListId: z.string().optional().describe("Legacy Marketing subscription list to add submitters to. The legacy Marketing API retires 2027-01-31; use link_form_to_segment to add submitters to a segment instead"),
+        subscriptionListId: z.string().optional().describe("Legacy Marketing subscription list to add submitters to. The legacy Marketing API retires 2027-01-31; use manage_segment with action link_form to add submitters to a segment instead"),
         type: z.string().optional().describe("Form type, e.g. \"marketing_form\""),
         active: z.boolean().optional().describe("Whether the form is active (default false)"),
         version: z.number().int().optional().describe("Form version (default 1)"),
@@ -779,7 +779,7 @@ const mcpHandler = createMcpHandler(
         vanityUrl: z.string().optional().describe("New vanity URL slug"),
         recipient: z.string().optional().describe("Comma-separated email addresses that receive submission notifications"),
         active: z.boolean().optional().describe("Set the form's active status"),
-        subscriptionListId: z.string().optional().describe("Legacy Marketing subscription list to add submitters to. The legacy Marketing API retires 2027-01-31; use link_form_to_segment to add submitters to a segment instead"),
+        subscriptionListId: z.string().optional().describe("Legacy Marketing subscription list to add submitters to. The legacy Marketing API retires 2027-01-31; use manage_segment with action link_form to add submitters to a segment instead"),
       },
       async ({ formId, title, description, formJson, vanityUrl, recipient, active, subscriptionListId }: {
         formId: string;
@@ -1302,7 +1302,7 @@ const mcpHandler = createMcpHandler(
 
     server.tool(
       "create_subscription_list",
-      "Deprecated: uses the legacy Marketing API, which retires 2027-01-31. Use create_segment instead. Create a new (empty) Paubox Email Marketing subscription list. Returns the list's UUID for use with create_subscriber and list_subscribers.",
+      "Deprecated: uses the legacy Marketing API, which retires 2027-01-31. Use manage_segment instead. Create a new (empty) Paubox Email Marketing subscription list. Returns the list's UUID for use with create_subscriber and list_subscribers.",
       {
         name: z.string().min(1, "Name is required").describe("Name for the new subscription list"),
       },
@@ -1483,7 +1483,7 @@ const mcpHandler = createMcpHandler(
 
     server.tool(
       "get_marketing_bulk_job",
-      "Deprecated: uses the legacy Marketing API, which retires 2027-01-31. Use get_contact_import or get_export instead. Check the progress of an asynchronous Paubox Email Marketing bulk job. Bulk subscriber imports and CSV exports return a job ID (jid/bid) instead of a result; pass it here to see total, pending, and failed counts.",
+      "Deprecated: uses the legacy Marketing API, which retires 2027-01-31. Use list_contact_imports or list_exports instead. Check the progress of an asynchronous Paubox Email Marketing bulk job. Bulk subscriber imports and CSV exports return a job ID (jid/bid) instead of a result; pass it here to see total, pending, and failed counts.",
       {
         bulkJobId: z.string().min(1, "Bulk job ID is required").describe("The bid/jid returned by a bulk operation"),
       },
