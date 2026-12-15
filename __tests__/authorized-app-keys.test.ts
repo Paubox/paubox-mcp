@@ -15,7 +15,7 @@ import request from 'supertest'
 import { consumeRefreshToken, issueRefreshToken, signAccessToken, signAuthCode, verifyAccessToken } from '../lib/oauth-jwt'
 import { checkApiKey, reportIamFailure, revokeAuthorizedApp } from '../lib/iam-keys'
 import type { SentryLike } from '../lib/client-identity'
-import { limitToolsToScopes, TOOL_SCOPES } from '../lib/tool-scopes'
+import { limitToolsToScopes, toolAllowed, TOOL_SCOPES } from '../lib/tool-scopes'
 import expectedTools from '../tools.json'
 import { closeTestServer, createTestServer, type TestServer } from './test-helpers'
 
@@ -386,17 +386,25 @@ describe('tools/list follows the key\'s scopes', () => {
     'list_campaign_sends', 'list_campaign_deliveries', 'get_campaign_analytics',
     'get_marketing_bulk_job',
   ]
+  const EMAIL_MARKETING_TOOLS = [...TOOL_SCOPES]
+    .filter(([name, scopes]) => scopes.join(',') === 'marketing' && !MARKETING_TOOLS.includes(name))
+    .map(([name]) => name)
 
-  it('lists only the marketing and credential-free tools for marketing, never send_secure_email', async () => {
+  it('lists the Email API marketing, legacy marketing and credential-free tools for marketing, never send_secure_email', async () => {
     const names = await listed(['marketing'])
-    expect(names).toEqual([...MARKETING_TOOLS, ...OPEN].sort())
+    expect(EMAIL_MARKETING_TOOLS).toHaveLength(63)
+    expect(names).toEqual([...EMAIL_MARKETING_TOOLS, ...MARKETING_TOOLS, ...OPEN].sort())
+    expect(names).toContain('send_broadcast')
     expect(names).not.toContain('send_secure_email')
   })
 
   it('lists the email, webhook, paubox.toml and credential-free tools for email_api, and no marketing tools', async () => {
     const names = await listed(['email_api'])
     expect(names).toEqual([...EMAIL_TOOLS, ...WEBHOOK_TOOLS, ...CONFIG_TOOLS, ...OPEN].sort())
-    expect(names).not.toContain('list_subscribers')
+    expect(names).toHaveLength(32)
+    for (const tool of ['list_contacts', 'list_templates', 'add_suppressions', 'send_broadcast', 'list_subscribers']) {
+      expect(names).not.toContain(tool)
+    }
   })
 
   it('lists only forms, webhook and credential-free tools for forms', async () => {
@@ -411,7 +419,7 @@ describe('tools/list follows the key\'s scopes', () => {
     entitlements = { status: 503 }
     const res = await refresh(['marketing'])
     const body = await rpc(res.body.access_token, 'tools/list')
-    expect((body.result.tools as Array<{ name: string }>).map((t) => t.name).sort()).toEqual([...MARKETING_TOOLS, ...OPEN].sort())
+    expect((body.result.tools as Array<{ name: string }>).map((t) => t.name).sort()).toEqual([...EMAIL_MARKETING_TOOLS, ...MARKETING_TOOLS, ...OPEN].sort())
   })
 
   it.each([[[]], [['inbound_security']]])('lists only the credential-free tools for scopes %j', async (scopes: string[]) => {
@@ -528,6 +536,24 @@ describe('IAM failures go to Sentry', () => {
 describe('TOOL_SCOPES', () => {
   it('names a scope rule for exactly the tools in tools.json', () => {
     expect([...TOOL_SCOPES.keys()].sort()).toEqual((expectedTools as string[]).slice().sort())
+  })
+
+  it('keeps every scope combination within the 128 tools some clients accept', () => {
+    const scopes = ['email_api', 'marketing', 'forms', 'full_access', 'inbound_security']
+    const counts = new Map<string, number>()
+    const combos: Array<string[] | undefined> = [undefined]
+    for (let mask = 0; mask < 1 << scopes.length; mask++) combos.push(scopes.filter((_, i) => mask & (1 << i)))
+    for (const combo of combos) {
+      const count = (expectedTools as string[]).filter((tool) => toolAllowed(tool, combo)).length
+      counts.set(combo === undefined ? 'none known' : combo.join('+') || 'empty', count)
+      expect([combo, count <= 128]).toEqual([combo, true])
+    }
+    expect(counts.get('email_api')).toBe(32)
+    expect(counts.get('marketing')).toBe(81)
+    expect(counts.get('forms')).toBe(18)
+    expect(counts.get('email_api+marketing')).toBe(110)
+    expect(counts.get('email_api+marketing+forms')).toBe(120)
+    expect(counts.get('none known')).toBe(122)
   })
 
   it('refuses to register a tool with no scope rule, so a new tool must be placed', () => {
