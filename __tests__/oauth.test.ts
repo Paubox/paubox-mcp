@@ -321,6 +321,8 @@ describe('POST /oauth/authorize', () => {
 
 const CHATGPT_REDIRECT = 'https://chatgpt.com/connector_platform_oauth_redirect'
 const CURSOR_REDIRECT = 'https://www.cursor.com/agents/mcp/oauth/callback'
+const PERPLEXITY_REDIRECT = 'https://www.perplexity.ai/rest/connections/oauth_callback'
+const PERPLEXITY_ENTERPRISE_REDIRECT = 'https://enterprise.perplexity.ai/rest/connections/oauth_callback'
 const CLAUDE_DESKTOP_REDIRECT = 'claude://claude.ai/mcp-auth-callback/sdk'
 const LOAD_BALANCER_HEADERS = { Host: 'mcp.paubox.com', 'X-Forwarded-Proto': 'https' }
 
@@ -426,6 +428,8 @@ describe('/oauth/authorize — ChatGPT, Cursor and Claude desktop callbacks', ()
   it.each([
     ['ChatGPT', CHATGPT_REDIRECT],
     ['Cursor', CURSOR_REDIRECT],
+    ['Perplexity', PERPLEXITY_REDIRECT],
+    ['Perplexity Enterprise', PERPLEXITY_ENTERPRISE_REDIRECT],
     ['Claude Code in the desktop app', CLAUDE_DESKTOP_REDIRECT],
   ])('sends the code and iss to %s, and the code redeems for a token there', async (_client: string, redirectUri: string) => {
     const res = await approve(redirectUri)
@@ -462,6 +466,7 @@ describe('/oauth/authorize — ChatGPT, Cursor and Claude desktop callbacks', ()
     ['a look-alike host', 'https://chatgpt.com.evil.example.com/connector_platform_oauth_redirect'],
     ['Cursor\'s path on a look-alike host', 'https://www.cursor.com.evil.example.com/agents/mcp/oauth/callback'],
     ['Cursor\'s callback with an extra path segment', `${CURSOR_REDIRECT}/extra`],
+    ['Perplexity\'s path on another subdomain', 'https://evil.perplexity.ai/rest/connections/oauth_callback'],
     ['the claude:// scheme on another host', 'claude://evil.example.com/mcp-auth-callback/sdk'],
     ['the Claude desktop callback with an extra path segment', `${CLAUDE_DESKTOP_REDIRECT}/extra`],
   ])('rejects a client callback with %s', async (_label: string, redirectUri: string) => {

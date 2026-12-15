@@ -23,6 +23,8 @@ const ALLOWED_REDIRECT_URIS = new Map<string, SignInClient>([
   // ChatGPT uses this fixed callback only for servers that advertise RFC 9207 `iss`.
   ['https://chatgpt.com/connector_platform_oauth_redirect', 'chatgpt'],
   ['https://www.cursor.com/agents/mcp/oauth/callback', 'cursor'],
+  ['https://www.perplexity.ai/rest/connections/oauth_callback', 'perplexity'],
+  ['https://enterprise.perplexity.ai/rest/connections/oauth_callback', 'perplexity'],
 ])
 
 function isValidRedirectUri(uri: string): boolean {

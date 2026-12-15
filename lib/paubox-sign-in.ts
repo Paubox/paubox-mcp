@@ -6,7 +6,7 @@ import { Hash } from '@smithy/hash-node'
 import { SignatureV4 } from '@smithy/signature-v4'
 import { beginPauboxCall } from './client-identity'
 
-export type SignInClient = 'claude' | 'chatgpt' | 'cursor' | 'local'
+export type SignInClient = 'claude' | 'chatgpt' | 'cursor' | 'perplexity' | 'local'
 
 export interface SignInConfig {
   approvalUrl: string
