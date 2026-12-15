@@ -13,6 +13,7 @@ This MCP server enables AI assistants to send secure, HIPAA-compliant emails thr
 - Retrieve Paubox Form metadata and field schemas
 - Submit Paubox Form responses (with optional file attachments)
 - Manage Paubox Forms — create, update, archive, copy, list submissions, and export data (requires a scoped API key)
+- Email API marketing — contacts, segments, topics, events, broadcasts, automations, imports, exports, templates and suppressions
 - HIPAA-compliant communication
 - Easy integration with AI assistants that support MCP
 - Paubox-branded UI with official components and styling
@@ -90,7 +91,7 @@ Only an admin of the account can approve. Other users are told to ask an admin.
 
 Each approval creates an authorized app: an API key for that connection, with the scopes and domain you approved. Authorized apps are listed under [Settings › Authorized Apps](https://next.paubox.com/settings/authorized_apps), not on the API Keys page; **Revoke** there ends that connection's access. Reconnecting creates another one and doesn't replace the old one, so revoke the ones you no longer use.
 
-- **Tools follow the scopes you approved.** A connection lists exactly the tools its approved scopes cover: Email API lists the email, domain, receiving, paubox.toml and webhook tools; Marketing lists the marketing tools; Forms lists the forms management and webhook tools. If Paubox can't say which scopes you approved when you connect, the connection starts with only the tools that need no key, and the rest appear at the next refresh, within an hour. Adding and deleting a sending domain need a full-access key, which sign-in never grants. `get_form`, `submit_form` and `submit_feedback` are always listed. A key set with the `x-paubox-api-key` header, or given to the stdio package, lists every tool.
+- **Tools follow the scopes you approved.** A connection lists exactly the tools its approved scopes cover: Email API lists the email, domain, receiving, paubox.toml and webhook tools and the Email API marketing tools; Marketing lists the Email API marketing tools and the legacy marketing tools; Forms lists the forms management and webhook tools. If Paubox can't say which scopes you approved when you connect, the connection starts with only the tools that need no key, and the rest appear at the next refresh, within an hour. Adding and deleting a sending domain need a full-access key, which sign-in never grants. `get_form`, `submit_form` and `submit_feedback` are always listed. A key set with the `x-paubox-api-key` header, or given to the stdio package, lists every tool.
 - **Disconnecting can revoke the key.** If your client revokes its token when it disconnects (at `/oauth/revoke`, advertised as `revocation_endpoint`), the server asks Paubox to revoke that connection and delete its key.
 - **A deleted key ends the connection.** Access tokens last an hour, and each refresh checks the key with Paubox; once it's deleted, the client is asked to sign in again. If Paubox can't be reached, the refresh still succeeds with the scopes the connection already had, and the check runs at the next one.
 
@@ -154,7 +155,7 @@ Add to `.cursor/mcp.json`:
 
 ### Tool annotations and permissions
 
-Every tool carries MCP annotations: a `title`, plus `readOnlyHint` or `destructiveHint`, `idempotentHint` and `openWorldHint`. Clients use them for permissions. In Claude, the 32 read-only tools (every `list_`, `get_`, `check_`, `export_` and `validate_` tool) can run without asking, and the 12 destructive tools always ask first. The destructive tools are every send, schedule, reschedule or cancel, every delete, and every update or archive of a live resource. The 12 additive writes (creating, adding, copying, unarchiving, submitting, asking Paubox to verify a domain, or sending feedback) don't overwrite anything. The full table, with the reasoning, is in [`src/tool-annotations.ts`](src/tool-annotations.ts).
+Every tool carries MCP annotations: a `title`, plus `readOnlyHint` or `destructiveHint`, `idempotentHint` and `openWorldHint`. Clients use them for permissions. In Claude, the 79 read-only tools (every `list_`, `get_`, `check_`, `export_` and `validate_` tool, plus the segment and broadcast previews, template rendering and the paubox.toml pull and plan) can run without asking, and the 46 destructive tools always ask first. The destructive tools are every send, schedule, reschedule or cancel, every delete, every update or archive of a live resource, publishing or reverting a template, creating or starting a contact import, and stopping an automation. The 31 additive writes (creating, adding, copying, unarchiving, submitting, asking Paubox to verify a domain, or sending feedback) don't overwrite anything. The full table, with the reasoning, is in [`src/tool-annotations.ts`](src/tool-annotations.ts).
 
 ### validate_credentials
 
@@ -269,7 +270,7 @@ The following tools manage forms and their submissions. Unlike `get_form` and `s
 
 - `list_forms`: List a customer's forms with search, sorting, archived/active filters, and pagination (`customerId` defaults to the API key's customer)
 - `create_form`: Create a new form from a title, field schema (`formJson`), and `customerId`, with optional description, HTML/CSS, notification recipients, and signable settings
-- `update_form`: Partially update a form — title, description, `formJson`, vanity URL, recipients, active status, or subscription list
+- `update_form`: Partially update a form — title, description, `formJson`, vanity URL, recipients, active status, or legacy subscription list (`subscriptionListId`, for the legacy Marketing API; link a form to a segment with `link_form_to_segment` instead)
   - `formJson` is `{"body": [components]}` in the dashboard builder's format, with snake_case property keys (what the dashboard stores; camelCase keys are converted). Both tools fill in the builder's default properties, missing component ids and a Submit button, because pb_rforms only checks component types and a form missing builder properties crashes the dashboard editor
 - `archive_form` / `unarchive_form`: Archive a form (deactivates it) or restore it
 - `copy_form`: Duplicate an existing form under a new title
@@ -285,20 +286,138 @@ With an `apiKey` available, `get_form` also uses the authenticated API, so inact
 List the active forms for customer 1234, then show me the submissions for the intake form
 \`\`\`
 
-### Paubox Email Marketing
+### Email API marketing
 
-These tools read and write Paubox Email Marketing data using the same `apiKey`
-credential as the email tools — no extra scope is needed, but the account must
-have Email Marketing provisioned. Run `validate_marketing_access` first if
-another marketing tool reports that no marketing customer was found.
+Contacts, segments, topics, events, broadcasts, automations, imports, exports,
+templates, suppressions, settings and the audit log, on the Paubox Email API at
+`https://api.paubox.com/v1/email`. They use the same API key as the email
+tools; a key with the `email_api` or `marketing` scope works.
 
-This tranche is read-only plus safe subscriber and list writes. Campaign
-sending and bulk deletion are deliberately not exposed; they need their own
-confirmation model first.
+Conventions:
+
+- Creates and updates return `{object, id}`; deletes return `{object, id, deleted: true}`.
+- Lists return `{object: "list", has_more, data}`, newest first. Page with `limit` (1-100, default 20) and `after` (the last id you have) or `before` (the first id you have).
+- Errors come back as `Failed to <action>: Paubox Email API error (HTTP <status>, <name>): <message>`; `name` is the stable code, such as `not_found`, `conflict` or `validation_error`.
+- Contacts are addressed by UUID or email, templates by UUID or alias, event definitions by UUID or name, suppressions by UUID or email.
+
+Sending is always draft, then audience, then send: `create_broadcast` makes a draft, `get_broadcast_audience` counts who would get it, and `send_broadcast` needs that count as `expected_recipients_count`, so Paubox refuses the send (409) if the audience has grown more than 5% since it was approved. A physical address in settings (`update_marketing_settings`) is required before sending a broadcast or enabling an automation.
+
+**Contacts**
+
+- `list_contacts`: List contacts; filter by `segment_id`, email `search`, `status`, or `deleted: true` for restorable soft-deleted contacts
+- `create_contact`: Create a contact with optional properties, static `segments` and `topics`
+- `get_contact`: Get a contact by UUID or email, with its properties
+- `update_contact`: Update a contact; `properties` merges and `null` clears a key
+- `delete_contact`: Soft-delete a contact, restorable for 30 days
+- `restore_contact`: Restore a soft-deleted contact
+- `list_contact_segments`: The segments a contact belongs to
+- `add_contact_to_segment` / `remove_contact_from_segment`: Static segment membership
+- `list_contact_topics` / `update_contact_topics`: A contact's topic subscriptions (`opt_in` / `opt_out`)
+- `list_contact_activity`: A contact's events, emails, opens and clicks
+- `get_contact_engagement`: Delivered, opened and clicked over the last 90 days
+- `list_contact_consent_history`: Every unsubscribe and topic choice for the contact's email
+
+**Contact properties**
+
+- `list_contact_properties`, `create_contact_property`, `get_contact_property`, `update_contact_property`, `delete_contact_property`: Typed property definitions (`string`, `number`, `boolean`, `date`) with labels and fallback values
+
+**Contact imports**
+
+- `create_contact_import`: Pass `csv` (the file's text) to import in one call, or `file_name`, `content_type` and `size_bytes` for a presigned upload of a large file
+- `preview_contact_import`: Headers, sample rows and a suggested column map for an uploaded file
+- `start_contact_import`: Start an uploaded or stopped import with a column map
+- `get_contact_import`, `list_contact_imports`: Status, counts and the failed rows link
+
+**Segments**
+
+- `list_segments`, `get_segment`, `create_segment`, `update_segment`, `delete_segment`: Static segments, or dynamic ones defined by a filter
+- `preview_segment`: Count and sample the contacts a filter matches, without saving it
+- `get_segment_metrics`: Contacts, subscribers and unsubscribers, overall or per segment
+- `list_segment_contacts`: A segment's contacts
+- `link_form_to_segment` / `unlink_form_from_segment`: Add each submission of a Paubox Forms form to a static segment (replaces a form's legacy subscription list)
+
+**Topics**
+
+- `list_topics`, `create_topic`, `get_topic`, `update_topic`, `delete_topic`: Subscription categories with a default subscription and visibility
+
+**Events**
+
+- `list_events`, `create_event`, `get_event`, `update_event`, `delete_event`: Event definitions with optional typed schemas, plus the read-only system catalog
+- `send_event`: Send an event for a contact (`contact_id` or `email`) or a whole segment; starts matching automations
+
+**Broadcasts**
+
+- `list_broadcasts`, `get_broadcast`, `create_broadcast`, `update_broadcast`, `delete_broadcast`, `duplicate_broadcast`: Drafts and their history
+- `get_broadcast_audience`: Who would receive a draft or scheduled broadcast now
+- `preview_broadcast`: Render a broadcast for a contact or the fallbacks; nothing is sent
+- `send_test_broadcast`: Send a test to up to 5 addresses
+- `send_broadcast`: Send now or at `scheduled_at` (an RFC 3339 time or `in 2 hours`), with `expected_recipients_count`
+- `cancel_broadcast`: A scheduled broadcast goes back to draft; a sending one stops
+- `get_broadcast_metrics`: Counts and rates over a date range, per period, broadcast or domain
+- `list_broadcast_recipients`: Recipients by event type (`delivered`, `opened`, `clicked`, `bounced`, ...)
+- `list_broadcast_clicked_links`: Links by human clicks
+
+**Automations**
+
+- `list_automations`, `get_automation`, `create_automation`, `update_automation`, `delete_automation`, `duplicate_automation`: Graphs of keyed steps and connections; created disabled, enabled with `update_automation` `status: "enabled"`
+- `stop_automation`: Stop new runs; `cancel_runs` cancels open runs too
+- `list_automation_runs`, `get_automation_run`: Runs and their steps
+- `get_automation_metrics`: Run counts, step timing and send-step email metrics
+
+**Exports and audit log**
+
+- `create_export`, `get_export`, `list_exports`: Background CSV exports of contacts, broadcast recipients, analytics or reports; `get_export` returns a 15-minute download link
+- `list_audit_log`: Who changed what, filtered by actor, action, resource and date
+
+**Settings**
+
+- `get_marketing_settings`, `update_marketing_settings`: Business details and physical address, sending defaults, unsubscribe page branding and auto-pause thresholds
+
+**Templates and suppressions**
+
+- `list_templates`, `get_template`, `create_template`, `update_template`, `delete_template`, `duplicate_template`: Email API templates, the ones broadcasts and automations send
+- `publish_template`, `revert_template`, `list_template_versions`, `get_template_version`: Published versions
+- `render_template`: Render published or draft content with variables
+- `list_template_folders`, `create_template_folder`, `get_template_folder`, `update_template_folder`, `delete_template_folder`: Template folders
+- `list_suppressions`, `create_suppression`, `get_suppression`, `delete_suppression`: Addresses the Email API never sends to
+- `add_suppressions` / `remove_suppressions`: Up to 100 at a time
+
+**Example Usage:**
+\`\`\`
+Create a segment of contacts on the pro plan, draft a broadcast to it from news@example.com, and tell me how many people it would reach
+\`\`\`
+
+\`\`\`
+Which broadcast last month had the best click rate, and which links did people click?
+\`\`\`
+
+### Legacy Marketing API (deprecated)
+
+These tools call the legacy Marketing API (`https://api.paubox.com/v1/marketing`),
+which retires on 2027-01-31. Each one's description names its replacement among
+the Email API marketing tools above; use those for new work. They use the same
+API key as the email tools, and answer that no legacy Marketing account is
+associated with the key when the account has none.
+
+| Legacy tool | Replacement |
+| --- | --- |
+| `validate_marketing_access` | `get_marketing_settings` |
+| `list_subscribers` | `list_contacts` |
+| `get_subscriber` | `get_contact` |
+| `create_subscriber` | `create_contact` |
+| `update_subscriber` | `update_contact` |
+| `get_subscribed_count` | `get_segment_metrics` |
+| `list_marketing_lists`, `list_subscription_lists`, `list_dynamic_lists` | `list_segments` |
+| `create_subscription_list` | `create_segment` |
+| `list_subscriber_custom_fields` | `list_contact_properties` |
+| `list_campaign_sends` | `list_broadcasts` |
+| `list_campaign_deliveries` | `list_broadcast_recipients` |
+| `get_campaign_analytics` | `get_broadcast_metrics` |
+| `get_marketing_bulk_job` | `get_contact_import` or `get_export` |
 
 **Access and subscribers**
 
-- `validate_marketing_access`: Confirm Email Marketing is provisioned and return the marketing customer profile (name, from_name, from_email, physical address, global unsubscribe setting)
+- `validate_marketing_access`: Return the legacy Marketing customer profile for this key (name, from_name, from_email, physical address, global unsubscribe setting)
 - `list_subscribers`: List subscribers with full-text search, scoping to a subscription or dynamic list, ordering, and pagination; omit `subscriptionListId` to search the default "All contacts" list
 - `get_subscriber`: Retrieve one subscriber by UUID, with custom field values and list memberships
 - `create_subscriber`: Add a subscriber (email or phone required); always joins "All contacts", updates rather than duplicates an existing match, and auto-creates unknown custom field names

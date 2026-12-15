@@ -9,7 +9,7 @@ import { CLIENT_VERSION, installAxiosIdentity, instrumentToolRegistration, paubo
 import { verifyAccessToken } from '../../lib/oauth-jwt'
 import { getPublicOrigin } from '../../lib/origin'
 import { checkPauboxCredentials } from '../../lib/paubox-credentials'
-import { sendEmail, getEmailDisposition, scheduleEmail, getScheduledEmail, rescheduleEmail, cancelScheduledEmail } from '../../lib/paubox-email'
+import { EMAIL_API_BASE_URL, sendEmail, getEmailDisposition, scheduleEmail, getScheduledEmail, rescheduleEmail, cancelScheduledEmail } from '../../lib/paubox-email'
 import { normalizeAttachments, chooseHtmlBody, type EmailAttachment } from '../../lib/email-body'
 import {
   FORMS_BASE_URL,
@@ -29,6 +29,7 @@ import { createReceivingClient } from '../../lib/paubox-receiving'
 import { createDomainsClient } from '../../lib/paubox-domains'
 import { DOMAIN_TOOL_DESCRIPTIONS } from '../../lib/domain-tools'
 import { createProjectApi, registerProjectTools } from '../../lib/project-config'
+import { createEmailMarketingApi, registerEmailMarketingTools } from '../../lib/email-marketing'
 import { PAUBOX_API_BASE_URL } from '../../lib/paubox-api'
 import { createWebhookClient, WEBHOOK_EVENTS } from '../../lib/paubox-webhooks'
 import {
@@ -709,7 +710,7 @@ const mcpHandler = createMcpHandler(
         recipient: z.string().optional().describe("Comma-separated email addresses that receive submission notifications"),
         signable: z.boolean().optional().describe("Whether the form collects a signature"),
         signatureConfirmationLabel: z.string().optional().describe("Label shown next to the signature confirmation checkbox"),
-        subscriptionListId: z.string().optional().describe("Subscription list ID to add submitters to"),
+        subscriptionListId: z.string().optional().describe("Legacy Marketing subscription list to add submitters to. The legacy Marketing API retires 2027-01-31; use link_form_to_segment to add submitters to a segment instead"),
         type: z.string().optional().describe("Form type, e.g. \"marketing_form\""),
         active: z.boolean().optional().describe("Whether the form is active (default false)"),
         version: z.number().int().optional().describe("Form version (default 1)"),
@@ -778,7 +779,7 @@ const mcpHandler = createMcpHandler(
         vanityUrl: z.string().optional().describe("New vanity URL slug"),
         recipient: z.string().optional().describe("Comma-separated email addresses that receive submission notifications"),
         active: z.boolean().optional().describe("Set the form's active status"),
-        subscriptionListId: z.string().optional().describe("Subscription list ID to add submitters to"),
+        subscriptionListId: z.string().optional().describe("Legacy Marketing subscription list to add submitters to. The legacy Marketing API retires 2027-01-31; use link_form_to_segment to add submitters to a segment instead"),
       },
       async ({ formId, title, description, formJson, vanityUrl, recipient, active, subscriptionListId }: {
         formId: string;
@@ -1029,6 +1030,16 @@ const mcpHandler = createMcpHandler(
       }
     )
 
+    registerEmailMarketingTools(server, {
+      getApi: () => {
+        const { apiKey } = resolveCredentials()
+        return apiKey
+          ? createEmailMarketingApi({ apiKey, baseUrl: EMAIL_API_BASE_URL, fetch: (url, init) => pauboxFetch('http', url, init) })
+          : null
+      },
+      missingKeyText: MISSING_CREDENTIALS_ERROR,
+    })
+
     // -----------------------------------------------------------------------
     // Paubox Email Marketing tools (read-only + safe subscriber/list writes).
     //
@@ -1042,7 +1053,7 @@ const mcpHandler = createMcpHandler(
 
     server.tool(
       "validate_marketing_access",
-      "Check whether this Paubox account has Email Marketing provisioned, and return the marketing customer profile (name, from_name, from_email, physical address, global unsubscribe setting). Run this first if other marketing tools report that no marketing customer was found.",
+      "Deprecated: uses the legacy Marketing API, which retires 2027-01-31. Use get_marketing_settings instead. Returns the legacy Marketing customer profile for this API key (name, from_name, from_email, physical address, global unsubscribe setting).",
       {
       },
       async () => {
@@ -1056,7 +1067,7 @@ const mcpHandler = createMcpHandler(
             content: [
               {
                 type: "text",
-                text: `✅ Email Marketing is enabled for this API key.\n\n${JSON.stringify(customer, null, 2)}`,
+                text: `✅ This API key has a legacy Marketing account.\n\n${JSON.stringify(customer, null, 2)}`,
               },
             ],
           }
@@ -1068,7 +1079,7 @@ const mcpHandler = createMcpHandler(
 
     server.tool(
       "list_subscribers",
-      "List Paubox Email Marketing subscribers. Supports full-text search, scoping to a subscription list or dynamic list, ordering, and pagination. Omit subscriptionListId to search the account's default \"All contacts\" list.",
+      "Deprecated: uses the legacy Marketing API, which retires 2027-01-31. Use list_contacts instead. List Paubox Email Marketing subscribers. Supports full-text search, scoping to a subscription list or dynamic list, ordering, and pagination. Omit subscriptionListId to search the account's default \"All contacts\" list.",
       {
         search: z.string().optional().describe("Search text; defaults to all subscribers"),
         subscriptionListId: z.string().optional().describe("Restrict to a subscription list (UUID from list_subscription_lists)"),
@@ -1106,7 +1117,7 @@ const mcpHandler = createMcpHandler(
 
     server.tool(
       "get_subscriber",
-      "Retrieve one Paubox Email Marketing subscriber by UUID, including custom field values and the subscription lists they belong to.",
+      "Deprecated: uses the legacy Marketing API, which retires 2027-01-31. Use get_contact instead. Retrieve one Paubox Email Marketing subscriber by UUID, including custom field values and the subscription lists they belong to.",
       {
         subscriberId: z.string().min(1, "Subscriber ID is required").describe("Subscriber UUID"),
         subscriptionListId: z.string().optional().describe("Report subscribed/unsubscribed relative to this subscription list (UUID from list_subscription_lists)"),
@@ -1134,7 +1145,7 @@ const mcpHandler = createMcpHandler(
 
     server.tool(
       "create_subscriber",
-      "Add a subscriber to Paubox Email Marketing. Requires an email or a phone number. The subscriber always joins the default \"All contacts\" list, plus subscriptionListId when given. An existing subscriber with the same email or phone is updated rather than duplicated. Custom field names that do not exist yet are created automatically.",
+      "Deprecated: uses the legacy Marketing API, which retires 2027-01-31. Use create_contact instead. Add a subscriber to Paubox Email Marketing. Requires an email or a phone number. The subscriber always joins the default \"All contacts\" list, plus subscriptionListId when given. An existing subscriber with the same email or phone is updated rather than duplicated. Custom field names that do not exist yet are created automatically.",
       {
         email: z.string().optional().describe("Subscriber email address"),
         phoneNumber: z.string().optional().describe("Subscriber phone number (normalized to E.164)"),
@@ -1172,7 +1183,7 @@ const mcpHandler = createMcpHandler(
 
     server.tool(
       "update_subscriber",
-      "Update an existing Paubox Email Marketing subscriber by UUID. Only the fields you provide are changed; omitted fields stay unchanged.",
+      "Deprecated: uses the legacy Marketing API, which retires 2027-01-31. Use update_contact instead. Update an existing Paubox Email Marketing subscriber by UUID. Only the fields you provide are changed; omitted fields stay unchanged.",
       {
         subscriberId: z.string().min(1, "Subscriber ID is required").describe("Subscriber UUID"),
         email: z.string().optional().describe("New email address"),
@@ -1213,7 +1224,7 @@ const mcpHandler = createMcpHandler(
 
     server.tool(
       "get_subscribed_count",
-      "Get the number of currently subscribed (not unsubscribed, not deleted) contacts on a Paubox Email Marketing subscription list. Defaults to the \"All contacts\" list.",
+      "Deprecated: uses the legacy Marketing API, which retires 2027-01-31. Use get_segment_metrics instead. Get the number of currently subscribed (not unsubscribed, not deleted) contacts on a Paubox Email Marketing subscription list. Defaults to the \"All contacts\" list.",
       {
         subscriptionListId: z.string().optional().describe("Subscription list UUID from list_subscription_lists (defaults to the account's default list)"),
       },
@@ -1233,7 +1244,7 @@ const mcpHandler = createMcpHandler(
 
     server.tool(
       "list_marketing_lists",
-      "List all Paubox Email Marketing audiences — both static subscription lists and filter-based dynamic lists — in one view, with subscriber counts. Use list_subscription_lists or list_dynamic_lists when you need one kind specifically.",
+      "Deprecated: uses the legacy Marketing API, which retires 2027-01-31. Use list_segments instead. List all Paubox Email Marketing audiences — both static subscription lists and filter-based dynamic lists — in one view, with subscriber counts. Use list_subscription_lists or list_dynamic_lists when you need one kind specifically.",
       {
         search: z.string().optional().describe("Search text matched against list names"),
         orderBy: z.string().optional().describe("Sort field: name, created_at, updated_at, or subscriber_count (default name)"),
@@ -1263,7 +1274,7 @@ const mcpHandler = createMcpHandler(
 
     server.tool(
       "list_subscription_lists",
-      "List Paubox Email Marketing subscription lists (static audiences) with their UUIDs, subscriber counts, and which one is the default \"All contacts\" list. The IDs returned here are what subscriptionListId expects elsewhere.",
+      "Deprecated: uses the legacy Marketing API, which retires 2027-01-31. Use list_segments instead. List Paubox Email Marketing subscription lists (static audiences) with their UUIDs, subscriber counts, and which one is the default \"All contacts\" list. The IDs returned here are what subscriptionListId expects elsewhere.",
       {
         orderBy: z.string().optional().describe("Sort field (default name)"),
         order: z.enum(["asc", "desc"]).optional().describe("Sort direction (default asc)"),
@@ -1291,7 +1302,7 @@ const mcpHandler = createMcpHandler(
 
     server.tool(
       "create_subscription_list",
-      "Create a new (empty) Paubox Email Marketing subscription list. Returns the list's UUID for use with create_subscriber and list_subscribers.",
+      "Deprecated: uses the legacy Marketing API, which retires 2027-01-31. Use create_segment instead. Create a new (empty) Paubox Email Marketing subscription list. Returns the list's UUID for use with create_subscriber and list_subscribers.",
       {
         name: z.string().min(1, "Name is required").describe("Name for the new subscription list"),
       },
@@ -1311,7 +1322,7 @@ const mcpHandler = createMcpHandler(
 
     server.tool(
       "list_dynamic_lists",
-      "List Paubox Email Marketing dynamic lists — filter-based segments that recompute their membership — with their UUIDs, filter definitions, and subscriber counts.",
+      "Deprecated: uses the legacy Marketing API, which retires 2027-01-31. Use list_segments instead. List Paubox Email Marketing dynamic lists — filter-based segments that recompute their membership — with their UUIDs, filter definitions, and subscriber counts.",
       {
         orderBy: z.string().optional().describe("Sort field (default name)"),
         order: z.enum(["asc", "desc"]).optional().describe("Sort direction (default asc)"),
@@ -1339,7 +1350,7 @@ const mcpHandler = createMcpHandler(
 
     server.tool(
       "list_subscriber_custom_fields",
-      "List the custom subscriber field types defined for this Paubox Email Marketing account. Use this to discover which custom field names create_subscriber and update_subscriber can set.",
+      "Deprecated: uses the legacy Marketing API, which retires 2027-01-31. Use list_contact_properties instead. List the custom subscriber field types defined for this Paubox Email Marketing account. Use this to discover which custom field names create_subscriber and update_subscriber can set.",
       {
       },
       async () => {
@@ -1358,7 +1369,7 @@ const mcpHandler = createMcpHandler(
 
     server.tool(
       "list_campaign_sends",
-      "List Paubox Email Marketing campaign sends (each time a marketing email went out to a list), with per-send counts for delivered, viewed, clicked, bounced, and unsubscribed.",
+      "Deprecated: uses the legacy Marketing API, which retires 2027-01-31. Use list_broadcasts instead. List Paubox Email Marketing campaign sends (each time a marketing email went out to a list), with per-send counts for delivered, viewed, clicked, bounced, and unsubscribed.",
       {
         search: z.string().optional().describe("Search text matched against the send"),
         orderBy: z.string().optional().describe("Sort field (default created_at)"),
@@ -1388,7 +1399,7 @@ const mcpHandler = createMcpHandler(
 
     server.tool(
       "list_campaign_deliveries",
-      "List individual Paubox Email Marketing deliveries — one row per recipient per campaign — showing what happened to each message. Scope with campaignMailingId or campaignMailingSendId.",
+      "Deprecated: uses the legacy Marketing API, which retires 2027-01-31. Use list_broadcast_recipients instead. List individual Paubox Email Marketing deliveries — one row per recipient per campaign — showing what happened to each message. Scope with campaignMailingId or campaignMailingSendId.",
       {
         campaignMailingId: z.number().int().positive().optional().describe("Restrict to one campaign mailing (integer ID)"),
         campaignMailingSendId: z.number().int().positive().optional().describe("Restrict to one send of a campaign mailing (integer ID from list_campaign_sends)"),
@@ -1424,7 +1435,7 @@ const mcpHandler = createMcpHandler(
 
     server.tool(
       "get_campaign_analytics",
-      "Run a Paubox Email Marketing analytics report. Reports: campaign_mailing_sends_table (per-send performance rows), campaign_mailing_send_totals (aggregate totals, optionally bucketed by date), campaign_mailing_deliveries_table (per-recipient detail for one campaign or send), subscribers_by_tracking_link (who clicked a link), tracking_links_by_unique_link (click counts per link).",
+      "Deprecated: uses the legacy Marketing API, which retires 2027-01-31. Use get_broadcast_metrics instead. Run a Paubox Email Marketing analytics report. Reports: campaign_mailing_sends_table (per-send performance rows), campaign_mailing_send_totals (aggregate totals, optionally bucketed by date), campaign_mailing_deliveries_table (per-recipient detail for one campaign or send), subscribers_by_tracking_link (who clicked a link), tracking_links_by_unique_link (click counts per link).",
       {
         report: z.enum(ANALYTICS_REPORTS).describe("Which analytics report to run"),
         campaignMailingId: z.number().int().positive().optional().describe("Scope to one campaign mailing (integer ID)"),
@@ -1472,7 +1483,7 @@ const mcpHandler = createMcpHandler(
 
     server.tool(
       "get_marketing_bulk_job",
-      "Check the progress of an asynchronous Paubox Email Marketing bulk job. Bulk subscriber imports and CSV exports return a job ID (jid/bid) instead of a result; pass it here to see total, pending, and failed counts.",
+      "Deprecated: uses the legacy Marketing API, which retires 2027-01-31. Use get_contact_import or get_export instead. Check the progress of an asynchronous Paubox Email Marketing bulk job. Bulk subscriber imports and CSV exports return a job ID (jid/bid) instead of a result; pass it here to see total, pending, and failed counts.",
       {
         bulkJobId: z.string().min(1, "Bulk job ID is required").describe("The bid/jid returned by a bulk operation"),
       },

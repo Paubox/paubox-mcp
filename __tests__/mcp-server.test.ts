@@ -205,6 +205,35 @@ describe('Paubox MCP Server', () => {
         }
       });
 
+      it('should serve the Email API marketing tools, refusing a bad id before calling Paubox', async () => {
+        const list = await request(testServer.baseUrl)
+          .post('/mcp')
+          .set('Content-Type', 'application/json')
+          .set('Accept', 'application/json, text/event-stream')
+          .set(TEST_AUTH_HEADERS)
+          .send({ jsonrpc: '2.0', id: 103, method: 'tools/list' });
+        const tools: Array<{ name: string; inputSchema: { required?: string[] } }> = parseSse(list.text).result.tools;
+        const send = tools.find((tool) => tool.name === 'send_broadcast');
+        expect(send?.inputSchema.required).toEqual(['broadcast_id', 'expected_recipients_count']);
+        for (const name of ['list_contacts', 'link_form_to_segment', 'send_event', 'get_broadcast_metrics', 'list_automations', 'list_suppressions']) {
+          expect(tools.map((tool) => tool.name)).toContain(name);
+        }
+
+        const res = await request(testServer.baseUrl)
+          .post('/mcp')
+          .set('Content-Type', 'application/json')
+          .set('Accept', 'application/json, text/event-stream')
+          .set(TEST_AUTH_HEADERS)
+          .send({
+            jsonrpc: '2.0',
+            id: 104,
+            method: 'tools/call',
+            params: { name: 'get_broadcast', arguments: { broadcast_id: '../settings' } },
+          });
+        expect(res.statusCode).toBe(200);
+        expect(parseSse(res.text).result.content[0].text).toBe('Failed to get broadcast: broadcast_id must be a UUID.');
+      });
+
       it('should not expose campaign sending or bulk deletion tools', async () => {
         // This tranche is read-only plus safe subscriber/list writes. Sending
         // and deleting mail or destroy whole lists and need their own

@@ -386,16 +386,22 @@ describe('tools/list follows the key\'s scopes', () => {
     'list_campaign_sends', 'list_campaign_deliveries', 'get_campaign_analytics',
     'get_marketing_bulk_job',
   ]
+  const EMAIL_MARKETING_TOOLS = [...TOOL_SCOPES]
+    .filter(([, scopes]) => scopes.join(',') === 'email_api,marketing')
+    .map(([name]) => name)
 
-  it('lists only the marketing and credential-free tools for marketing, never send_secure_email', async () => {
+  it('lists the Email API marketing, legacy marketing and credential-free tools for marketing, never send_secure_email', async () => {
     const names = await listed(['marketing'])
-    expect(names).toEqual([...MARKETING_TOOLS, ...OPEN].sort())
+    expect(EMAIL_MARKETING_TOOLS).toHaveLength(97)
+    expect(names).toEqual([...EMAIL_MARKETING_TOOLS, ...MARKETING_TOOLS, ...OPEN].sort())
+    expect(names).toContain('send_broadcast')
     expect(names).not.toContain('send_secure_email')
   })
 
-  it('lists the email, webhook, paubox.toml and credential-free tools for email_api, and no marketing tools', async () => {
+  it('lists the email, Email API marketing, webhook, paubox.toml and credential-free tools for email_api, and no legacy marketing tools', async () => {
     const names = await listed(['email_api'])
-    expect(names).toEqual([...EMAIL_TOOLS, ...WEBHOOK_TOOLS, ...CONFIG_TOOLS, ...OPEN].sort())
+    expect(names).toEqual([...EMAIL_TOOLS, ...EMAIL_MARKETING_TOOLS, ...WEBHOOK_TOOLS, ...CONFIG_TOOLS, ...OPEN].sort())
+    expect(names).toContain('list_contacts')
     expect(names).not.toContain('list_subscribers')
   })
 
@@ -411,7 +417,7 @@ describe('tools/list follows the key\'s scopes', () => {
     entitlements = { status: 503 }
     const res = await refresh(['marketing'])
     const body = await rpc(res.body.access_token, 'tools/list')
-    expect((body.result.tools as Array<{ name: string }>).map((t) => t.name).sort()).toEqual([...MARKETING_TOOLS, ...OPEN].sort())
+    expect((body.result.tools as Array<{ name: string }>).map((t) => t.name).sort()).toEqual([...EMAIL_MARKETING_TOOLS, ...MARKETING_TOOLS, ...OPEN].sort())
   })
 
   it.each([[[]], [['inbound_security']]])('lists only the credential-free tools for scopes %j', async (scopes: string[]) => {

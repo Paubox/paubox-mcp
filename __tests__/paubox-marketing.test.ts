@@ -395,7 +395,7 @@ describe('error mapping', () => {
     expect(error.message).toMatch(/cannot access/i)
   })
 
-  it('distinguishes an unprovisioned marketing account from a missing record', async () => {
+  it('distinguishes a key with no legacy Marketing account from a missing record', async () => {
     // ApplicationController renders 404 "Customer Not Found" when the API key
     // authenticates but no PauboxMarketingCustomer matches it — a
     // provisioning gap, which needs a different fix than a bad ID.
@@ -405,7 +405,8 @@ describe('error mapping', () => {
     }))
     const error = await captureError(client(fn).listSubscribers())
     expect(error.status).toBe(404)
-    expect(error.message).toMatch(/does not have Email Marketing provisioned/i)
+    expect(error.message).toMatch(/No legacy Marketing account is associated with this API key/)
+    expect(error.message).toMatch(/retires 2027-01-31/)
   })
 
   it('maps an ordinary 404 to the endpoint-specific not-found message', async () => {

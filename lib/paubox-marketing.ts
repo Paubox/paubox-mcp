@@ -241,7 +241,7 @@ function mapErrorResponse(
   if (status === 404) {
     if (isCustomerNotFound(detail)) {
       return new PauboxMarketingError(
-        'This Paubox account does not have Email Marketing provisioned. The API key is valid, but no marketing customer is associated with it — contact Paubox to enable Marketing for this account.',
+        'No legacy Marketing account is associated with this API key. The legacy Marketing API retires 2027-01-31; use the Email API marketing tools (list_contacts, list_segments, list_broadcasts) instead.',
         404,
       )
     }
