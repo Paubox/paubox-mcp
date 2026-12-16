@@ -6,6 +6,29 @@ This changelog tracks the **`@paubox/mcp` npm package** — the stdio server tha
 AI clients spawn locally. The hosted server at `https://mcp.paubox.com/mcp` is
 deployed independently from `main` and is not versioned here.
 
+## [2.9.0](https://github.com/Paubox/paubox-mcp/compare/v2.6.1...v2.9.0) (2026-12-16)
+
+
+### Features
+
+* Email API marketing tools on /v1/email (contacts, segments, broadcasts, automations and more) ([#124](https://github.com/Paubox/paubox-mcp/issues/124)) ([701aea7](https://github.com/Paubox/paubox-mcp/commit/701aea71a8689eb11ae9bb186bb1e53d8acf5bd1))
+* **oauth:** accept Perplexity's connector callbacks ([#125](https://github.com/Paubox/paubox-mcp/issues/125)) ([f5ada6c](https://github.com/Paubox/paubox-mcp/commit/f5ada6c29263b92a75d94a6a8d80e720f9074d21))
+* **oauth:** authorized apps: sign-in only, key checks, revoke, scopes ([#121](https://github.com/Paubox/paubox-mcp/issues/121)) ([d0f005e](https://github.com/Paubox/paubox-mcp/commit/d0f005e04a89f8bd33b3fa384ad5d523c7891017))
+* **well-known:** serve Muse connector-submission challenge ([#128](https://github.com/Paubox/paubox-mcp/issues/128)) ([d72b176](https://github.com/Paubox/paubox-mcp/commit/d72b176bebba0f74cebfe5edea998904841da1f3))
+* **well-known:** serve OpenAI apps domain-verification challenge ([#126](https://github.com/Paubox/paubox-mcp/issues/126)) ([cd6352c](https://github.com/Paubox/paubox-mcp/commit/cd6352c5b05c339390e0ba73985647f57c03ef15))
+
+
+### Bug Fixes
+
+* **annotations:** mark create_form and update_form as open world ([#129](https://github.com/Paubox/paubox-mcp/issues/129)) ([e3b1953](https://github.com/Paubox/paubox-mcp/commit/e3b1953e1ec1bf3ef3eb90768a45988390d44c74))
+* **oauth:** accept ChatGPT's per-connector callback ([#127](https://github.com/Paubox/paubox-mcp/issues/127)) ([dfa39b8](https://github.com/Paubox/paubox-mcp/commit/dfa39b85d20aea5b9da9a117fcf4ffc492f2d132))
+* **sentry:** scrub credentials, tokens and cookies from events ([#122](https://github.com/Paubox/paubox-mcp/issues/122)) ([dd18583](https://github.com/Paubox/paubox-mcp/commit/dd18583226b237cd7718957adfa936d60eb58b4b))
+
+
+### Miscellaneous Chores
+
+* release 2.9.0 ([#130](https://github.com/Paubox/paubox-mcp/issues/130)) ([26b6822](https://github.com/Paubox/paubox-mcp/commit/26b6822fd55d07a8b044ae9cd51d5cd795a2f625))
+
 ## [2.6.1](https://github.com/Paubox/paubox-mcp/compare/v2.6.0...v2.6.1) (2026-12-10)
 
 
