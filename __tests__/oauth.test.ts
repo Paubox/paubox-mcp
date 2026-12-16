@@ -320,6 +320,7 @@ describe('POST /oauth/authorize', () => {
 // ─── RFC 9207 iss and the ChatGPT and Cursor callbacks ────────────────────────
 
 const CHATGPT_REDIRECT = 'https://chatgpt.com/connector_platform_oauth_redirect'
+const CHATGPT_CONNECTOR_REDIRECT = 'https://chatgpt.com/connector/oauth/KN_DKHFAYhYX'
 const CURSOR_REDIRECT = 'https://www.cursor.com/agents/mcp/oauth/callback'
 const PERPLEXITY_REDIRECT = 'https://www.perplexity.ai/rest/connections/oauth_callback'
 const PERPLEXITY_ENTERPRISE_REDIRECT = 'https://enterprise.perplexity.ai/rest/connections/oauth_callback'
@@ -427,6 +428,7 @@ describe('/oauth/authorize — ChatGPT, Cursor and Claude desktop callbacks', ()
 
   it.each([
     ['ChatGPT', CHATGPT_REDIRECT],
+    ['ChatGPT\'s per-connector callback', CHATGPT_CONNECTOR_REDIRECT],
     ['Cursor', CURSOR_REDIRECT],
     ['Perplexity', PERPLEXITY_REDIRECT],
     ['Perplexity Enterprise', PERPLEXITY_ENTERPRISE_REDIRECT],
@@ -459,8 +461,22 @@ describe('/oauth/authorize — ChatGPT, Cursor and Claude desktop callbacks', ()
   })
 
   it.each([
-    ['its per-connection callback', 'https://chatgpt.com/connector/oauth/abc123'],
     ['an extra path segment', `${CHATGPT_REDIRECT}/extra`],
+    ['a per-connector callback with no id', 'https://chatgpt.com/connector/oauth/'],
+    ['a per-connector callback with an id over 64 characters', `https://chatgpt.com/connector/oauth/${'a'.repeat(65)}`],
+    ['a per-connector callback with an extra path segment', `${CHATGPT_CONNECTOR_REDIRECT}/extra`],
+    ['a per-connector callback with a query string', `${CHATGPT_CONNECTOR_REDIRECT}?next=https://evil.example.com`],
+    ['a per-connector callback with an encoded slash', 'https://chatgpt.com/connector/oauth/a%2F..%2F..%2Fevil'],
+    ['a per-connector callback with dot segments', 'https://chatgpt.com/connector/oauth/../../evil'],
+    ['a per-connector callback over plain http', 'http://chatgpt.com/connector/oauth/KN_DKHFAYhYX'],
+    ['a per-connector callback on a subdomain', 'https://evil.chatgpt.com/connector/oauth/KN_DKHFAYhYX'],
+    ['a per-connector callback on a look-alike host', 'https://chatgpt.com.evil.example.com/connector/oauth/KN_DKHFAYhYX'],
+    ['a per-connector callback with a port', 'https://chatgpt.com:8443/connector/oauth/KN_DKHFAYhYX'],
+    ['a per-connector callback with user info', 'https://evil@chatgpt.com/connector/oauth/KN_DKHFAYhYX'],
+    ['user info that names chatgpt.com in front of another host', 'https://chatgpt.com@evil.example.com/connector/oauth/KN_DKHFAYhYX'],
+    ['a per-connector callback inside another URL\'s fragment', 'https://evil.example.com/#https://chatgpt.com/connector/oauth/KN_DKHFAYhYX'],
+    ['a per-connector callback on a second line', 'https://evil.example.com/x\nhttps://chatgpt.com/connector/oauth/KN_DKHFAYhYX'],
+    ['a host that is chatgpt.com without its dot', 'https://chatgptxcom/connector/oauth/KN_DKHFAYhYX'],
     ['a query string', `${CHATGPT_REDIRECT}?next=https://evil.example.com`],
     ['plain http', 'http://chatgpt.com/connector_platform_oauth_redirect'],
     ['a look-alike host', 'https://chatgpt.com.evil.example.com/connector_platform_oauth_redirect'],

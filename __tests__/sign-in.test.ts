@@ -178,6 +178,7 @@ describe('/oauth/authorize — Sign in with Paubox', () => {
   it.each([
     [CLAUDE_REDIRECT, 'claude'],
     [CHATGPT_REDIRECT, 'chatgpt'],
+    ['https://chatgpt.com/connector/oauth/KN_DKHFAYhYX', 'chatgpt'],
     [CURSOR_REDIRECT, 'cursor'],
     [PERPLEXITY_REDIRECT, 'perplexity'],
     [PERPLEXITY_ENTERPRISE_REDIRECT, 'perplexity'],
