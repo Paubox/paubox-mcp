@@ -13,24 +13,31 @@ import {
   type SignInConfig,
 } from '../../../lib/paubox-sign-in'
 
-// Exact matches only: /register accepts any client, so a pattern here would let
-// anyone point a real Paubox consent flow at their own callback.
+// Exact matches, plus one pattern pinned to chatgpt.com: /register accepts any client,
+// so an open pattern here would let anyone point a real Paubox consent flow at their own callback.
 // The client named on the approval page comes from here, never from /register.
 const ALLOWED_REDIRECT_URIS = new Map<string, SignInClient>([
   ['https://claude.ai/api/mcp/auth_callback', 'claude'],
   // Claude Code in the Claude desktop app.
   ['claude://claude.ai/mcp-auth-callback/sdk', 'claude'],
-  // ChatGPT uses this fixed callback only for servers that advertise RFC 9207 `iss`.
+  // ChatGPT's fixed callback; the OpenAI plugin portal sends the per-connector one below.
   ['https://chatgpt.com/connector_platform_oauth_redirect', 'chatgpt'],
   ['https://www.cursor.com/agents/mcp/oauth/callback', 'cursor'],
   ['https://www.perplexity.ai/rest/connections/oauth_callback', 'perplexity'],
   ['https://enterprise.perplexity.ai/rest/connections/oauth_callback', 'perplexity'],
 ])
 
+// Matched on the raw string, so a port, user info, query, dot segment or percent-encoding never passes.
+const CHATGPT_CONNECTOR_REDIRECT = /^https:\/\/chatgpt\.com\/connector\/oauth\/[A-Za-z0-9_-]{1,64}$/
+
+function allowlistedClient(uri: string): SignInClient | undefined {
+  return ALLOWED_REDIRECT_URIS.get(uri) ?? (CHATGPT_CONNECTOR_REDIRECT.test(uri) ? 'chatgpt' : undefined)
+}
+
 function isValidRedirectUri(uri: string): boolean {
   try {
     const url = new URL(uri)
-    if (ALLOWED_REDIRECT_URIS.has(uri)) return true
+    if (allowlistedClient(uri)) return true
     if (
       (url.hostname === 'localhost' || url.hostname === '127.0.0.1') &&
       url.protocol === 'http:'
@@ -241,7 +248,7 @@ async function startSignIn(
 ): Promise<Response> {
   const pkce = newPkcePair()
   const signInState = newState()
-  const client = ALLOWED_REDIRECT_URIS.get(redirectUri) ?? 'local'
+  const client = allowlistedClient(redirectUri) ?? 'local'
   const cookie = await sealSignIn({ verifier: pkce.verifier, state: signInState, redirectUri, clientState, codeChallenge, client })
   // ponytail: one cookie per browser, so a second concurrent sign-in replaces the first.
   return new Response(null, {
@@ -349,5 +356,5 @@ export async function POST(request: NextRequest) {
   if (state) callbackUrl.searchParams.set('state', state)
   callbackUrl.searchParams.set('iss', issuer)
 
-  return redirectToClient(callbackUrl, ALLOWED_REDIRECT_URIS.get(redirectUri))
+  return redirectToClient(callbackUrl, allowlistedClient(redirectUri))
 }
