@@ -22,7 +22,8 @@
         { "name": "PAUBOX_SIGN_IN_APPROVAL_URL", "value": "https://next.paubox.com/mcp/approval" },
         { "name": "PAUBOX_IAM_URL", "value": "https://iam.prod.paubox.net" },
         { "name": "PAUBOX_FEEDBACK_FROM", "value": "agent-feedback-bot@paubox.com" },
-        { "name": "PAUBOX_FEEDBACK_TO", "value": "agent-feedback@paubox.com" }
+        { "name": "PAUBOX_FEEDBACK_TO", "value": "agent-feedback@paubox.com" },
+        { "name": "OPENAI_APPS_CHALLENGE", "value": "AL2dtBfRCMlGFNmMc8zk-H1i0Quw8dx_d1VuDr9pE_k" }
       ],
       "mountPoints": [],
       "volumesFrom": [],
