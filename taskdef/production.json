@@ -23,7 +23,8 @@
         { "name": "PAUBOX_IAM_URL", "value": "https://iam.prod.paubox.net" },
         { "name": "PAUBOX_FEEDBACK_FROM", "value": "agent-feedback-bot@paubox.com" },
         { "name": "PAUBOX_FEEDBACK_TO", "value": "agent-feedback@paubox.com" },
-        { "name": "OPENAI_APPS_CHALLENGE", "value": "AL2dtBfRCMlGFNmMc8zk-H1i0Quw8dx_d1VuDr9pE_k" }
+        { "name": "OPENAI_APPS_CHALLENGE", "value": "AL2dtBfRCMlGFNmMc8zk-H1i0Quw8dx_d1VuDr9pE_k" },
+        { "name": "MUSE_CHALLENGE", "value": "b8a78f3f371b56c0b5b9a58d48cd189911d606767d5e1042c44fcc7b0392ed48" }
       ],
       "mountPoints": [],
       "volumesFrom": [],
