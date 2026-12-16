@@ -37,6 +37,14 @@ describe('TOOL_ANNOTATIONS table', () => {
     }
   })
 
+  // OpenAI's directory scan flags a tool that reaches arbitrary destinations but isn't open world.
+  it.each(['send_secure_email', 'submit_form', 'create_form', 'update_form'])(
+    "marks %s as open world: it reaches people outside the caller's account",
+    (name) => {
+      expect(TOOL_ANNOTATIONS[name].openWorldHint).toBe(true)
+    }
+  )
+
   it('never marks a list/get/export tool as a write', () => {
     for (const name of expectedTools) {
       if (/^(list|get|export|check|validate)_/.test(name)) {

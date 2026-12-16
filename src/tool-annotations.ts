@@ -67,8 +67,9 @@ export const TOOL_ANNOTATIONS: Record<string, ToolAnnotations> = {
   get_form: read("Get form"),
   submit_form: write("Submit form response", { destructive: false, openWorld: true }),
   list_forms: read("List forms"),
-  create_form: write("Create form", { destructive: false }),
-  update_form: write("Update form", { destructive: true, idempotent: true }),
+  // Open world: `recipient` emails every submission to any address given, and `active` publishes it.
+  create_form: write("Create form", { destructive: false, openWorld: true }),
+  update_form: write("Update form", { destructive: true, idempotent: true, openWorld: true }),
   archive_form: write("Archive form", { destructive: true, idempotent: true }),
   unarchive_form: write("Unarchive form", { destructive: false, idempotent: true }),
   copy_form: write("Copy form", { destructive: false }),
