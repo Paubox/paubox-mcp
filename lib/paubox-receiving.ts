@@ -178,12 +178,9 @@ export function createReceivingClient({
 
     async createMailbox(
       domainId: string,
-      params: { name: string; password: string; quota_bytes?: number },
+      params: { name: string; quota_bytes?: number },
     ): Promise<unknown> {
-      const body: Record<string, unknown> = {
-        name: params.name,
-        password: params.password,
-      }
+      const body: Record<string, unknown> = { name: params.name }
       if (params.quota_bytes !== undefined) body.quota_bytes = params.quota_bytes
       return request({
         method: 'post',

@@ -188,21 +188,21 @@ describe('listMailboxes', () => {
 })
 
 describe('createMailbox', () => {
-  it('POSTs with name, password, and optional quota_bytes', async () => {
+  it('POSTs with name and optional quota_bytes', async () => {
     const { fn, calls } = fakeHttp(async () => ({
       status: 201,
       data: { id: '1', name: 'user', quota_bytes: 1024 },
     }))
-    await client(fn).createMailbox('d1', { name: 'user', password: 'secret', quota_bytes: 1024 })
+    await client(fn).createMailbox('d1', { name: 'user', quota_bytes: 1024 })
     expect(calls[0].url).toContain('/receiving/domains/d1/mailboxes')
     expect(calls[0].method).toBe('post')
-    expect(calls[0].data).toEqual({ name: 'user', password: 'secret', quota_bytes: 1024 })
+    expect(calls[0].data).toEqual({ name: 'user', quota_bytes: 1024 })
   })
 
   it('omits quota_bytes when not provided', async () => {
     const { fn, calls } = fakeHttp(async () => ({ status: 201, data: { id: '1' } }))
-    await client(fn).createMailbox('d1', { name: 'user', password: 'secret' })
-    expect(calls[0].data).toEqual({ name: 'user', password: 'secret' })
+    await client(fn).createMailbox('d1', { name: 'user' })
+    expect(calls[0].data).toEqual({ name: 'user' })
   })
 })
 
