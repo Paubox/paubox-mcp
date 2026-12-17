@@ -6,7 +6,8 @@ import { Hash } from '@smithy/hash-node'
 import { SignatureV4 } from '@smithy/signature-v4'
 import { beginPauboxCall } from './client-identity'
 
-export type SignInClient = 'claude' | 'chatgpt' | 'cursor' | 'perplexity' | 'local'
+// `vercel` is never a callback: it names the approval page for the Vercel integration's own flow.
+export type SignInClient = 'claude' | 'chatgpt' | 'cursor' | 'perplexity' | 'local' | 'vercel'
 
 // Exact matches, plus one pattern pinned to chatgpt.com: /register accepts any client,
 // so an open pattern here would let anyone point a real Paubox consent flow at their own callback.
@@ -69,11 +70,13 @@ export function buildApprovalUrl(
   client: SignInClient,
   codeChallenge: string,
   state: string,
+  vercelTeam?: string,
 ): string {
   const url = new URL(config.approvalUrl)
   url.searchParams.set('client', client)
   url.searchParams.set('code_challenge', codeChallenge)
   url.searchParams.set('state', state)
+  if (vercelTeam) url.searchParams.set('vercel_team', vercelTeam)
   return url.toString()
 }
 
@@ -129,6 +132,8 @@ export async function redeemGrant(
   config: SignInConfig,
   code: string,
   codeVerifier: string,
+  /** The Vercel installation the key is for, so uninstalling can revoke it. */
+  externalRef?: string,
 ): Promise<string> {
   const url = `${config.iamUrl}/v2/api_key_grants/redeem`
   const { headers: identity, call } = beginPauboxCall('http', 'POST', url)
@@ -139,7 +144,7 @@ export async function redeemGrant(
       'content-type': 'application/json',
       'x-aws-auth': await stsAuthHeader(),
     },
-    body: JSON.stringify({ code, code_verifier: codeVerifier }),
+    body: JSON.stringify({ code, code_verifier: codeVerifier, ...(externalRef ? { external_ref: externalRef } : {}) }),
     signal: AbortSignal.timeout(REDEEM_TIMEOUT_MS),
   })
   if (!res.ok) {
@@ -151,4 +156,25 @@ export async function redeemGrant(
     throw new Error('IAM redeem response has no api_key')
   }
   return body.api_key
+}
+
+/**
+ * Revoke every authorized app IAM created for this Vercel installation. IAM answers
+ * 204 whether or not one matched, so Vercel's webhook retries are harmless.
+ */
+export async function revokeVercelInstallation(config: SignInConfig, installationId: string): Promise<void> {
+  const url = `${config.iamUrl}/v2/authorized_apps/revoke`
+  const { headers: identity, call } = beginPauboxCall('http', 'POST', url)
+  const res = await fetch(url, {
+    method: 'POST',
+    headers: {
+      ...identity,
+      'content-type': 'application/json',
+      'x-aws-auth': await stsAuthHeader(),
+    },
+    body: JSON.stringify({ client: 'vercel', external_ref: installationId }),
+    signal: AbortSignal.timeout(REDEEM_TIMEOUT_MS),
+  })
+  await res.body?.cancel()
+  if (!res.ok) throw new Error(`IAM revoke failed with ${res.status} (request ${call.requestId})`)
 }

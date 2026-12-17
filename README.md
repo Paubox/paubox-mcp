@@ -25,6 +25,17 @@ You don't host or clone anything to use Paubox MCP — Paubox runs the server at
 
 The rest of this README covers self-hosting and local development.
 
+## Vercel Integration
+
+Vercel teams can install Paubox from Vercel. The install puts a Paubox API key in the projects the team picks, as an encrypted `PAUBOX_API_KEY` environment variable, so their app can send secure email without copying a key.
+
+1. Vercel opens `/vercel/install` in a popup. The team picks projects, then signs in to Paubox and approves on the same approval page AI clients use. Both pages name the Vercel team that gets the key.
+2. `/oauth/callback` redeems the approval with IAM for a key and writes it to each picked project. A project that already has its own `PAUBOX_API_KEY` keeps it.
+3. **Configure** in Vercel opens `/vercel/configure`. The visitor signs in with Vercel first, and must be an owner or member of the team that installed Paubox. Unchecking a project removes the key from it. Checking a new one creates a new key for that project only; existing projects keep theirs.
+4. Uninstalling Paubox from Vercel calls `/vercel/webhook`, which revokes every key the installation created.
+
+Each key is an authorized app named "Vercel" under Settings, Authorized Apps, where it can also be revoked. Vercel applies environment variables from the next deployment, so redeploy after installing or changing projects.
+
 ## Pointing at Another Paubox Environment
 
 The hosted server calls `https://api.paubox.com` by default. Set `PAUBOX_API_BASE_URL` to use another environment; every client (email, forms, marketing, webhooks, and the key check on the authorize page) builds its URL from it.
@@ -543,6 +554,8 @@ cp .env.example .env.local
 | `PAUBOX_API_BASE_URL` | No | Paubox API base. Defaults to `https://api.paubox.com`. See [Pointing at Another Paubox Environment](#pointing-at-another-paubox-environment). |
 | `PAUBOX_SIGN_IN_APPROVAL_URL` | No | The approval page on next.paubox.com (`https://next.paubox.com/mcp/approval` in production). When this and `PAUBOX_IAM_URL` are both set, `/oauth/authorize` sends the browser straight to the approval page and refuses a pasted key; otherwise it shows a paste-a-key form (local development). |
 | `PAUBOX_IAM_URL` | No | IAM base URL, where the sign-in code is redeemed for a new API key. Needs AWS credentials in the Paubox AWS account (the ECS task role in production). |
+| `VERCEL_CLIENT_ID`, `VERCEL_CLIENT_SECRET` | For Vercel | The Vercel integration's client ID and secret, from Vercel's Integrations Console. The secret also verifies Vercel's webhooks. See [Vercel Integration](#vercel-integration). |
+| `VERCEL_APP_CLIENT_ID`, `VERCEL_APP_CLIENT_SECRET` | For Vercel | The Sign in with Vercel app that proves who opened Configure. Set all four `VERCEL_*` variables or none, and only with Sign in with Paubox configured: the server refuses to start otherwise. |
 | `PAUBOX_API_KEY` | No | Local-dev fallback. Honored only when `NODE_ENV !== 'production'` and no OAuth token or `x-paubox-*` headers are present. Deliberately ignored in production to prevent cross-user credential bleed. |
 | `PAUBOX_FEEDBACK_API_KEY` | For feedback | API key of the account that sends agent feedback emails. Without all three `PAUBOX_FEEDBACK_*` variables, `/api/feedback` and `submit_feedback` answer "unavailable" instead of dropping feedback. |
 | `PAUBOX_FEEDBACK_FROM` | For feedback | A sender address verified on that account, e.g. `agent-feedback-bot@paubox.com`. Keep it distinct from the destination |

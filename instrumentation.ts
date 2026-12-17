@@ -8,6 +8,7 @@ export async function register() {
     await Promise.all([
       import('./lib/paubox-api'),
       import('./lib/paubox-sign-in').then((m) => m.checkSignInEnv()),
+      import('./lib/vercel').then((m) => m.checkVercelEnv()),
     ]).catch((err) => {
       console.error(err);
       process.exit(1);

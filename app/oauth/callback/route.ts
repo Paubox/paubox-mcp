@@ -10,6 +10,7 @@ import {
   signInCookie,
   signInConfig,
 } from '../../../lib/paubox-sign-in'
+import { finishVercelSignIn } from '../../../lib/vercel-flow'
 
 // next.paubox.com sends the browser here after the approval page, with
 // `?code&state` or `?error=access_denied&state`.
@@ -25,6 +26,14 @@ export async function GET(request: NextRequest) {
   if (!config || !flow || params.get('state') !== flow.state) {
     return messagePage(400, 'Sign-in expired', ['Return to your app and connect again.'], undefined, {
       'Set-Cookie': clearCookie,
+    })
+  }
+
+  if (flow.kind === 'vercel') {
+    return finishVercelSignIn(config, flow, params.get('code'), params.get('error'), {
+      'Set-Cookie': clearCookie,
+      'Cache-Control': 'no-store',
+      'Referrer-Policy': 'no-referrer',
     })
   }
 
