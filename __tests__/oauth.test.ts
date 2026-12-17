@@ -137,6 +137,24 @@ describe('legacy tokens carrying an apiUser claim', () => {
     const body = JSON.parse(res.text)
     const payload = await verifyAccessToken(body.access_token)
     expect(payload.apiKey).toBe('pk_legacy_refresh_1234567890')
+    expect(payload.client).toBeUndefined()
+  })
+
+  it('POST /oauth/token refresh grant drops a client claim that is not a string', async () => {
+    const odd = await new EncryptJWT({ type: 'refresh_token', apiKey: 'pk_odd_client_1234567890', client: 42 })
+      .setProtectedHeader({ alg: 'dir', enc: 'A256GCM' })
+      .setJti(randomUUID())
+      .setIssuedAt()
+      .setExpirationTime('30d')
+      .encrypt(encryptionKey())
+
+    const res = await request(testServer.baseUrl)
+      .post('/oauth/token')
+      .type('form')
+      .send({ grant_type: 'refresh_token', refresh_token: odd })
+
+    expect(res.status).toBe(200)
+    expect((await verifyAccessToken(JSON.parse(res.text).access_token)).client).toBeUndefined()
   })
 })
 
@@ -458,6 +476,28 @@ describe('/oauth/authorize — ChatGPT, Cursor and Claude desktop callbacks', ()
         redirect_uri: redirectUri,
       })
     expect(token.status).toBe(200)
+  })
+
+  it.each([
+    [CHATGPT_REDIRECT, 'chatgpt'],
+    [CHATGPT_CONNECTOR_REDIRECT, 'chatgpt'],
+    [CLAUDE_REDIRECT, 'claude'],
+    [LOCALHOST_REDIRECT, undefined],
+  ])('tags tokens issued to %s with client %s, and a refresh keeps it', async (redirectUri: string, client: string | undefined) => {
+    const code = new URL((await approve(redirectUri)).headers['location'] as string).searchParams.get('code')
+    const exchange = await request(testServer.baseUrl)
+      .post('/oauth/token')
+      .type('form')
+      .send({ grant_type: 'authorization_code', code, code_verifier: TEST_CODE_VERIFIER, redirect_uri: redirectUri })
+    const tokens = JSON.parse(exchange.text)
+    expect((await verifyAccessToken(tokens.access_token)).client).toBe(client)
+
+    const refresh = await request(testServer.baseUrl)
+      .post('/oauth/token')
+      .type('form')
+      .send({ grant_type: 'refresh_token', refresh_token: tokens.refresh_token })
+    expect(refresh.status).toBe(200)
+    expect((await verifyAccessToken(JSON.parse(refresh.text).access_token)).client).toBe(client)
   })
 
   it.each([
