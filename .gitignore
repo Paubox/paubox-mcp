@@ -3,6 +3,8 @@
 # dependencies
 /node_modules
 package-lock.json
+# this project uses pnpm
+yarn.lock
 
 # next.js
 /.next/
@@ -34,3 +36,7 @@ next-env.d.ts
 /coverage/
 # Sentry Config File
 .env.sentry-build-plugin
+
+# local Claude Code state
+/.claude/worktrees/
+/.claude/settings.json
