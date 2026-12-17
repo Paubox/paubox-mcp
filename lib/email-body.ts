@@ -78,13 +78,29 @@ export function escapeHtml(text: string): string {
 
 // Matches http(s) URLs so they become clickable in the HTML part. Trailing
 // punctuation that commonly follows a URL in prose is left outside the link.
-const URL_REGEX = /https?:\/\/[^\s<>"']+?(?=[.,;:!?)\]]*(?:\s|$))/g
+//
+// The URL is matched greedily and the trailing punctuation is trimmed in
+// code. A lazy match followed by a punctuation lookahead backtracks in
+// quadratic time on a long run of dots, and `message` comes from the caller,
+// so one request could stall the server (CWE-1333). Don't trim with a regex
+// such as /[.,;:!?)\]]+$/ either: it has the same problem.
+const URL_REGEX = /https?:\/\/[^\s<>"']+/g
+const TRAILING_PUNCTUATION = '.,;:!?)]'
+const URL_STOPPERS = '<>"\''
 
 function linkify(escapedLine: string): string {
-  return escapedLine.replace(
-    URL_REGEX,
-    (url) => `<a href="${url}">${url}</a>`,
-  )
+  return escapedLine.replace(URL_REGEX, (match: string, offset: number, line: string) => {
+    // A URL cut off by a quote or angle bracket is not linked. escapeHtml has
+    // already encoded those characters, so this only matters for raw text.
+    const next = line.charAt(offset + match.length)
+    if (next !== '' && URL_STOPPERS.includes(next)) return match
+    // Keep at least one character after the scheme, as the old pattern did.
+    const minEnd = match.indexOf('//') + 3
+    let end = match.length
+    while (end > minEnd && TRAILING_PUNCTUATION.includes(match.charAt(end - 1))) end--
+    const url = match.slice(0, end)
+    return `<a href="${url}">${url}</a>${match.slice(end)}`
+  })
 }
 
 // Renders plain text as HTML that mirrors what the recipient sees in the
