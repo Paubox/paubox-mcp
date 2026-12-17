@@ -92,6 +92,96 @@ describe('scrubEvent: transactions and contexts', () => {
   })
 })
 
+describe('outgoing requests: only the scheme and host of the URL', () => {
+  // Tool arguments in an Email API marketing URL: a contact's email in the path, search text in the query.
+  const CONTACT = 'patient.zero%40example.org'
+  const SEARCH = 'search=Zero%20Patient'
+  const PATH = `/v1/email/contacts/${CONTACT}`
+  const CONTACT_URL = `https://api.paubox.com${PATH}`
+  type Span = NonNullable<Event['spans']>[number]
+  const span = (fields: Partial<Span>): Span => ({ span_id: 'c', trace_id: 't', start_timestamp: 0, data: {}, ...fields })
+  const leaks = (value: unknown) => /patient|zero/i.test(JSON.stringify(value))
+
+  it('scrubs a fetch span (native Node fetch instrumentation)', () => {
+    const event = scrubEvent<Event>({
+      type: 'transaction',
+      spans: [span({
+        op: 'http.client',
+        description: `GET ${CONTACT_URL}`,
+        data: {
+          'sentry.op': 'http.client', 'otel.kind': 'CLIENT', 'sentry.origin': 'auto.http.otel.node_fetch',
+          'http.request.method': 'GET', 'url.full': `${CONTACT_URL}?${SEARCH}`, 'url.path': PATH, 'url.query': `?${SEARCH}`,
+          'url.scheme': 'https', url: CONTACT_URL, 'http.query': `?${SEARCH}`, 'server.address': 'api.paubox.com',
+          'server.port': 443, 'http.response.status_code': 200, 'user_agent.original': 'paubox-mcp/2.9.0 (node/v22; linux x64; http)',
+        },
+      })],
+    })
+    expect(event.spans?.[0].description).toBe('GET https://api.paubox.com')
+    expect(event.spans?.[0].data).toEqual({
+      'sentry.op': 'http.client', 'otel.kind': 'CLIENT', 'sentry.origin': 'auto.http.otel.node_fetch',
+      'http.request.method': 'GET', 'url.full': 'https://api.paubox.com', 'url.scheme': 'https',
+      url: 'https://api.paubox.com', 'server.address': 'api.paubox.com', 'server.port': 443,
+      'http.response.status_code': 200, 'user_agent.original': 'paubox-mcp/2.9.0 (node/v22; linux x64; http)',
+    })
+    expect(leaks(event)).toBe(false)
+  })
+
+  it('scrubs an http span (axios through the http module) and keeps its port', () => {
+    const base = 'https://api.stg.pauboxlab.com:8443'
+    const target = `/emailapi/v1/email/suppressions/${CONTACT}?${SEARCH}#x`
+    const event = scrubEvent<Event>({
+      type: 'transaction',
+      spans: [span({
+        description: `DELETE ${base}/emailapi/v1/email/suppressions/${CONTACT}`,
+        data: {
+          'sentry.op': 'http.client', 'http.method': 'DELETE', 'url.full': `${base}${target}`, 'http.url': `${base}${target}`,
+          'http.target': target, 'url.path': `/emailapi/v1/email/suppressions/${CONTACT}`, 'url.query': `?${SEARCH}`,
+          'url.fragment': '#x', 'net.peer.name': 'api.stg.pauboxlab.com', 'http.status_code': 404,
+        },
+      })],
+    })
+    expect(event.spans?.[0].description).toBe(`DELETE ${base}`)
+    expect(event.spans?.[0].data).toEqual({
+      'sentry.op': 'http.client', 'http.method': 'DELETE', 'url.full': base, 'http.url': base,
+      'net.peer.name': 'api.stg.pauboxlab.com', 'http.status_code': 404,
+    })
+    expect(leaks(event)).toBe(false)
+  })
+
+  it('scrubs a transaction that is itself an outgoing request', () => {
+    const event = scrubEvent<Event>({
+      type: 'transaction',
+      transaction: `PATCH ${CONTACT_URL}`,
+      contexts: { trace: { trace_id: 't', span_id: 's', op: 'http.client', data: { 'url.full': CONTACT_URL, 'url.path': PATH } } },
+    })
+    expect(event.transaction).toBe('PATCH https://api.paubox.com')
+    expect(event.contexts?.trace).toEqual({ trace_id: 't', span_id: 's', op: 'http.client', data: { 'url.full': 'https://api.paubox.com' } })
+  })
+
+  it('scrubs the http breadcrumb an outgoing request records', () => {
+    const breadcrumb: Breadcrumb = {
+      category: 'http', type: 'http', level: 'info',
+      data: { status_code: 200, url: CONTACT_URL, 'http.method': 'GET', 'http.query': `?${SEARCH}`, 'http.fragment': '#x' },
+    }
+    expect(SENTRY_SCRUB.beforeBreadcrumb(breadcrumb)).toEqual({
+      category: 'http', type: 'http', level: 'info',
+      data: { status_code: 200, url: 'https://api.paubox.com', 'http.method': 'GET' },
+    })
+    expect(breadcrumb.data?.url).toBe(CONTACT_URL)
+  })
+
+  it('leaves the incoming request and the spans that are not outgoing requests as they were', () => {
+    const event: Event = {
+      type: 'transaction',
+      transaction: 'POST /[transport]',
+      request: { method: 'POST', url: 'https://mcp.paubox.com/mcp' },
+      contexts: { trace: { trace_id: 't', span_id: 's', op: 'http.server', data: { 'http.target': '/mcp', 'http.route': '/[transport]' } } },
+      spans: [span({ op: 'function.nextjs', description: 'executing api route (app) /[transport]/route', data: { 'next.route': '/[transport]' } })],
+    }
+    expect(scrubEvent(clone(event))).toEqual(event)
+  })
+})
+
 describe('scrubEvent: breadcrumbs', () => {
   it('filters URLs in breadcrumbs attached to an event', () => {
     const event = scrubEvent<Event>({

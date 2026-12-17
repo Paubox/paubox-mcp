@@ -52,8 +52,63 @@ function scrubAll<T>(value: T): T {
   return scrub(value, new Map()) as T
 }
 
+// An outgoing request records the URL it called, in its span and in an `http`
+// breadcrumb that rides on every later event of the same request, and Paubox API
+// paths and query strings carry tool arguments: contact and suppression emails,
+// search text. Both keep only the scheme and host of each URL they record.
+const URL_PART_KEYS = new Set(['url.path', 'url.query', 'url.fragment', 'http.target', 'http.query', 'http.fragment'])
+// The path, query or fragment after an absolute URL's host, or a relative path.
+const URL_PATH_PATTERN = /(^|\s|[a-z][a-z\d+.-]*:\/\/[^/?#\s]*)[/?#]\S*/gi
+
+type SpanFields = { op?: string; data?: Record<string, unknown> }
+
+function isClientSpan({ op, data }: SpanFields): boolean {
+  return op === 'http.client' || data?.['sentry.op'] === 'http.client' || data?.['otel.kind'] === 'CLIENT'
+}
+
+function withoutUrlPaths(value: string): string {
+  return value.replace(URL_PATH_PATTERN, '$1').trim()
+}
+
+function withoutUrlPathsIn(value: unknown): unknown {
+  if (typeof value === 'string') return withoutUrlPaths(value)
+  if (Array.isArray(value)) return value.map((item) => (typeof item === 'string' ? withoutUrlPaths(item) : item))
+  return value
+}
+
+function scrubRequestData<T extends Record<string, unknown>>(data: T): T {
+  const copy: Record<string, unknown> = {}
+  for (const [key, value] of Object.entries(data)) {
+    if (!URL_PART_KEYS.has(key)) copy[key] = withoutUrlPathsIn(value)
+  }
+  return copy as T
+}
+
+function scrubClientSpans(event: Event): void {
+  if (event.spans) {
+    event.spans = event.spans.map((span) => {
+      if (!isClientSpan(span)) return span
+      const description = span.description === undefined ? {} : { description: withoutUrlPaths(span.description) }
+      return { ...span, ...description, data: scrubRequestData(span.data) }
+    })
+  }
+  // A request made outside any other span is the transaction itself.
+  const trace = event.contexts?.trace
+  if (event.type === 'transaction' && event.contexts && trace && isClientSpan(trace)) {
+    event.contexts.trace = trace.data ? { ...trace, data: scrubRequestData(trace.data) } : trace
+    if (event.transaction !== undefined) event.transaction = withoutUrlPaths(event.transaction)
+  }
+}
+
+function scrubRequestBreadcrumb(breadcrumb: Breadcrumb): Breadcrumb {
+  return breadcrumb.category === 'http' && breadcrumb.data
+    ? { ...breadcrumb, data: scrubRequestData(breadcrumb.data) }
+    : breadcrumb
+}
+
 export function scrubEvent<T extends Event>(event: T): T {
   const scrubbed = scrubAll(event)
+  scrubClientSpans(scrubbed)
   if (scrubbed.request) {
     // Bodies carry tool arguments (PHI) and /oauth/token's codes and refresh tokens.
     delete scrubbed.request.data
@@ -66,6 +121,6 @@ export const SENTRY_SCRUB = {
   sendDefaultPii: false,
   beforeSend: scrubEvent,
   beforeSendTransaction: scrubEvent,
-  beforeBreadcrumb: (breadcrumb: Breadcrumb) => scrubAll(breadcrumb),
+  beforeBreadcrumb: (breadcrumb: Breadcrumb) => scrubRequestBreadcrumb(scrubAll(breadcrumb)),
   beforeSendLog: (log: Log) => scrubAll({ ...log, message: String(log.message) }),
 }
