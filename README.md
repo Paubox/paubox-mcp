@@ -257,7 +257,7 @@ These tools read and write the account's setup as `paubox.toml`, the same file `
 
 Templates are matched by `id`, because an account can hold several templates with the same name; leave `id` out for a new one. Listing forms needs a key with the `forms` scope or full access; with a plain Email API key, `forms` comes back under `skipped`.
 
-The rules: a section left out of `paubox.toml` is not managed at all; nothing is deleted unless `prune` is true (forms are archived, not deleted); and anything an apply can tell in advance would fail part-way blocks it whole. Mailbox passwords are `env(VAR_NAME)` and never literal. The stdio package reads them from its own environment; the hosted server can't see yours, so a new mailbox with a password is a plan error that points at `create_receiving_mailbox`.
+The rules: a section left out of `paubox.toml` is not managed at all; nothing is deleted unless `prune` is true (forms are archived, not deleted); and anything an apply can tell in advance would fail part-way blocks it whole.
 
 **Example Usage:**
 \`\`\`

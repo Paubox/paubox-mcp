@@ -13,8 +13,8 @@
 // - Resources on the account that a managed section doesn't list are kept,
 //   and deleted only with prune.
 // - Anything that would make the apply fail part-way and can be seen in
-//   advance (unknown ids, unresolvable passwords, a new form without a
-//   customer id) is a plan error, and blocks the whole apply.
+//   advance (unknown ids, a new form without a customer id) is a plan
+//   error, and blocks the whole apply.
 // - apply takes the plan_id that plan returned and refuses if the plan has
 //   changed since, so what is applied is exactly what the caller reviewed.
 
@@ -65,7 +65,6 @@ export interface WebhookConfig {
 export interface MailboxConfig {
   name: string
   quota_bytes?: number
-  password?: string
 }
 
 export interface ReceivingDomainConfig {
@@ -107,13 +106,7 @@ export class ProjectConfigError extends Error {
   }
 }
 
-const ENV_REF = /^env\(([A-Za-z_][A-Za-z0-9_]*)\)$/
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
-
-export function envReference(value: string): string | null {
-  const match = ENV_REF.exec(value)
-  return match ? match[1] : null
-}
 
 type Table = Record<string, unknown>
 
@@ -297,15 +290,10 @@ export async function parseProject(text: string): Promise<ProjectConfig> {
           const bpath = `${path}.mailboxes[${i}]`
           const box = c.table(b, bpath)
           if (!box) return []
-          c.keys(box, bpath, ["name", "quota_bytes", "password"])
+          c.keys(box, bpath, ["name", "quota_bytes"])
           const mailbox: MailboxConfig = { name: c.string(box, "name", bpath, true) ?? "" }
           const quota = c.integer(box, "quota_bytes", bpath)
           if (quota !== undefined) mailbox.quota_bytes = quota
-          const password = c.string(box, "password", bpath, false)
-          if (password !== undefined) {
-            if (envReference(password) === null) c.fail(`${bpath}.password`, "must be env(VAR_NAME), never a literal password")
-            mailbox.password = password
-          }
           return [mailbox]
         })
         if (!Array.isArray(table.mailboxes)) c.fail(`${path}.mailboxes`, "must be an array of tables")
@@ -590,7 +578,7 @@ export function createProjectApi({ apiKey, baseUrl, fetch, timeoutMs = 15000 }: 
       (await call<{ data: RemoteMailbox[] }>(`${email}/receiving/domains/${id(domainId)}/mailboxes`)).data ?? [],
     createReceivingDomain: async (slug: string) =>
       (await call<{ data: { id: number; domain: string } }>(`${email}/receiving/domains`, "POST", { slug })).data,
-    createMailbox: (domainId: number, box: { name: string; password: string; quota_bytes?: number }) =>
+    createMailbox: (domainId: number, box: { name: string; quota_bytes?: number }) =>
       call(`${email}/receiving/domains/${id(domainId)}/mailboxes`, "POST", box),
     deleteMailbox: (domainId: number, mailboxId: number | string) =>
       call(`${email}/receiving/domains/${id(domainId)}/mailboxes/${id(mailboxId)}`, "DELETE"),
@@ -680,9 +668,6 @@ const HEADER = `# paubox.toml — declarative configuration for your Paubox acco
 # Resources on the account but missing from a section are kept unless you
 # push with prune. [[domains.dns]] records are what Paubox expects you to
 # publish; push compares them but cannot change them.
-#
-# Never write a secret here. Mailbox passwords take env(VAR_NAME), read from
-# the environment only when the mailbox is created.
 `
 
 export async function renderProject(config: ProjectConfig): Promise<string> {
@@ -696,7 +681,7 @@ export async function renderProject(config: ProjectConfig): Promise<string> {
 /**
  * The files for the account's state. `previous` (the file being refreshed)
  * keeps its sections that couldn't be read, its chosen asset paths, and the
- * local-only settings the API has no field for (verify, mailbox passwords).
+ * local-only settings the API has no field for (verify).
  */
 export async function pullFiles(remote: RemoteState, previous?: ProjectConfig): Promise<ProjectFiles> {
   const config: ProjectConfig = { version: 1 }
@@ -733,10 +718,6 @@ export async function pullFiles(remote: RemoteState, previous?: ProjectConfig): 
   }
 
   if (remote.receiving) {
-    const passwords = new Map<string, Map<string, string | undefined>>()
-    for (const d of previous?.receiving ?? []) {
-      if (d.domain) passwords.set(d.domain, new Map(d.mailboxes?.map((m) => [m.name, m.password])))
-    }
     config.receiving = [...remote.receiving]
       .sort((a, b) => String(a.domain.domain).localeCompare(String(b.domain.domain)))
       .map(({ domain, mailboxes }) => {
@@ -749,8 +730,6 @@ export async function pullFiles(remote: RemoteState, previous?: ProjectConfig): 
             .map((m) => {
               const box: MailboxConfig = { name: m.name }
               if (typeof m.quota_bytes === "number") box.quota_bytes = m.quota_bytes
-              const password = passwords.get(name)?.get(m.name)
-              if (password) box.password = password
               return box
             }),
         }
@@ -831,11 +810,6 @@ export interface Plan {
 
 export interface PlanOptions {
   prune: boolean
-  /**
-   * Where `env(VAR)` mailbox passwords resolve. Undefined on the hosted
-   * server, which has no access to the caller's environment.
-   */
-  env?: Record<string, string | undefined>
 }
 
 export function serializePlan(plan: Plan) {
@@ -1032,27 +1006,6 @@ class Planner {
     }
   }
 
-  private password(box: MailboxConfig, where: string): string | null {
-    if (!box.password) {
-      this.plan.errors.push(`${where}: a new mailbox needs password = "env(VAR_NAME)".`)
-      return null
-    }
-    const variable = envReference(box.password) as string
-    if (this.options.env === undefined) {
-      this.plan.errors.push(
-        `${where}: the hosted server cannot read env(${variable}). Create the mailbox with ` +
-          "create_receiving_mailbox (or `paubox config push` from the CLI), then pull."
-      )
-      return null
-    }
-    const value = this.options.env[variable]
-    if (!value) {
-      this.plan.errors.push(`${where}: environment variable ${variable} is not set.`)
-      return null
-    }
-    return value
-  }
-
   receiving(remote: RemoteReceiving[]): void {
     const unmatched = new Map(remote.map((r) => [r.domain.id, r]))
     ;(this.project.config.receiving ?? []).forEach((entry, i) => {
@@ -1070,19 +1023,18 @@ class Planner {
           return
         }
         const slug = entry.slug
-        const boxes = (entry.mailboxes ?? []).map((box, j) => ({ box, password: this.password(box, `${where}.mailboxes[${j}]`) }))
+        const boxes = entry.mailboxes ?? []
         this.add({
           section: "receiving",
           action: "create",
           target: entry.domain ?? `slug ${slug}`,
-          details: boxes.map(({ box }) => `mailbox: ${box.name}`),
+          details: boxes.map((box) => `mailbox: ${box.name}`),
           destructive: false,
           apply: async () => {
             const created = await this.api.createReceivingDomain(slug)
-            for (const { box, password } of boxes) {
+            for (const box of boxes) {
               await this.api.createMailbox(created.id, {
                 name: box.name,
-                password: password as string,
                 ...(box.quota_bytes !== undefined ? { quota_bytes: box.quota_bytes } : {}),
               })
             }
@@ -1102,7 +1054,6 @@ class Planner {
         remoteBoxes.delete(box.name)
         const boxWhere = `${where}.mailboxes[${j}]`
         if (!current) {
-          const password = this.password(box, boxWhere)
           this.add({
             section: "receiving",
             action: "create",
@@ -1112,7 +1063,6 @@ class Planner {
             apply: async () =>
               void (await this.api.createMailbox(found.domain.id, {
                 name: box.name,
-                password: password as string,
                 ...(box.quota_bytes !== undefined ? { quota_bytes: box.quota_bytes } : {}),
               })),
           })
@@ -1325,17 +1275,16 @@ async function planFor(api: ProjectApi, files: ProjectFiles, options: PlanOption
   return { plan, id: planId(plan, files, remote) }
 }
 
-export async function planProject(api: ProjectApi, args: { files: ProjectFiles; prune?: boolean }, env?: PlanOptions["env"]) {
-  const { plan, id } = await planFor(api, args.files, { prune: args.prune === true, env })
+export async function planProject(api: ProjectApi, args: { files: ProjectFiles; prune?: boolean }) {
+  const { plan, id } = await planFor(api, args.files, { prune: args.prune === true })
   return { plan_id: id, ...serializePlan(plan) }
 }
 
 export async function applyProject(
   api: ProjectApi,
-  args: { files: ProjectFiles; plan_id: string; prune?: boolean },
-  env?: PlanOptions["env"]
+  args: { files: ProjectFiles; plan_id: string; prune?: boolean }
 ) {
-  const { plan, id } = await planFor(api, args.files, { prune: args.prune === true, env })
+  const { plan, id } = await planFor(api, args.files, { prune: args.prune === true })
   if (plan.errors.length > 0) {
     return { status: "refused" as const, reason: "The plan has errors; fix them and plan again.", plan_id: id, ...serializePlan(plan) }
   }
@@ -1409,8 +1358,6 @@ export interface ProjectToolsOptions {
   /** The API for this call, or null when no key is available. */
   getApi(): ProjectApi | null
   missingKeyText: string
-  /** Where env(VAR) passwords resolve: process.env for stdio, undefined when hosted. */
-  env?: Record<string, string | undefined>
 }
 
 const filesSchema = z
@@ -1464,7 +1411,7 @@ export function registerProjectTools(server: any, options: ProjectToolsOptions):
     PROJECT_TOOL_DESCRIPTIONS.plan_project_config,
     { files: filesSchema, prune: pruneSchema },
     (args: { files: ProjectFiles; prune?: boolean }) =>
-      withApi("plan project config", (api) => planProject(api, args, options.env))
+      withApi("plan project config", (api) => planProject(api, args))
   )
 
   server.tool(
@@ -1476,6 +1423,6 @@ export function registerProjectTools(server: any, options: ProjectToolsOptions):
       plan_id: z.string().min(1).describe("The plan_id plan_project_config returned for these files"),
     },
     (args: { files: ProjectFiles; plan_id: string; prune?: boolean }) =>
-      withApi("apply project config", (api) => applyProject(api, args, options.env))
+      withApi("apply project config", (api) => applyProject(api, args))
   )
 }

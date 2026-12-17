@@ -265,7 +265,7 @@ describe('Paubox MCP Server', () => {
         }
       });
 
-      it('should not expose an apiUser parameter in any tool schema', async () => {
+      it('should not expose an apiUser or password parameter in any tool schema', async () => {
         const res = await request(testServer.baseUrl)
           .post('/mcp')
           .set('Content-Type', 'application/json')
@@ -285,6 +285,7 @@ describe('Paubox MCP Server', () => {
         for (const tool of tools) {
           const properties = tool.inputSchema?.properties ?? {};
           expect(Object.keys(properties)).not.toContain('apiUser');
+          expect(Object.keys(properties)).not.toContain('password');
         }
       });
 

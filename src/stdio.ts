@@ -2513,7 +2513,6 @@ server.tool(
   {
     domainId: z.string().min(1, "Domain ID is required"),
     name: z.string().min(1, "Mailbox name is required"),
-    password: z.string().min(1, "Password is required"),
     quota_bytes: z
       .number()
       .int()
@@ -2524,16 +2523,14 @@ server.tool(
   async ({
     domainId,
     name,
-    password,
     quota_bytes,
   }: {
     domainId: string
     name: string
-    password: string
     quota_bytes?: number
   }) => {
     try {
-      const body: Record<string, unknown> = { name, password }
+      const body: Record<string, unknown> = { name }
       if (quota_bytes !== undefined) body.quota_bytes = quota_bytes
       return receivingJson(
         await receivingRequest(
@@ -2936,13 +2933,11 @@ server.tool(
 )
 
 // paubox.toml: the account as code (shared with the hosted server and with
-// paubox-cli's `paubox config pull|diff|push`). env(VAR) mailbox passwords
-// resolve from this process's environment.
+// paubox-cli's `paubox config pull|diff|push`).
 registerProjectTools(server, {
   getApi: () =>
     createProjectApi({ apiKey: apiKey!, baseUrl: "https://api.paubox.com", fetch: paubox, timeoutMs: FETCH_TIMEOUT_MS }),
   missingKeyText: "PAUBOX_API_KEY is not set.",
-  env: process.env,
 })
 
 server.tool(

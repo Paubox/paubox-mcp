@@ -127,7 +127,7 @@ password = "hunter2"
         expect.stringContaining('webhooks[0].events: is required'),
         expect.stringContaining('webhooks[0].url: must be an https URL'),
         expect.stringContaining('receiving[0]: needs `domain`'),
-        expect.stringContaining('never a literal password'),
+        expect.stringContaining('receiving[0].mailboxes[0].password: unknown key'),
       ])
     )
   })
@@ -259,26 +259,19 @@ describe('plan and apply', () => {
     expect(paubox.writes()).toEqual([{ method: 'DELETE', path: `/v1/webhooks/endpoints/${HOOK_ID}`, body: undefined }])
   })
 
-  it('resolves mailbox passwords from env, and refuses on the hosted server', async () => {
+  it('creates a new mailbox with only its name', async () => {
     const paubox = fakePaubox()
     const { files } = await pullProject(paubox.api, {})
     files['paubox.toml'] = files['paubox.toml'].replace(
       'name = "intake"\n',
-      'name = "intake"\n\n[[receiving.mailboxes]]\nname = "billing"\npassword = "env(BILLING_PW)"\n'
+      'name = "intake"\n\n[[receiving.mailboxes]]\nname = "billing"\n'
     )
 
-    const hosted = await planProject(paubox.api, { files })
-    expect(hosted.errors).toEqual([expect.stringContaining('hosted server cannot read env(BILLING_PW)')])
-
-    const unset = await planProject(paubox.api, { files }, {})
-    expect(unset.errors).toEqual([expect.stringContaining('BILLING_PW is not set')])
-
-    const env = { BILLING_PW: 's3cret' }
-    const plan = await planProject(paubox.api, { files }, env)
-    expect(JSON.stringify(plan)).not.toContain('s3cret')
-    await applyProject(paubox.api, { files, plan_id: plan.plan_id }, env)
+    const plan = await planProject(paubox.api, { files })
+    expect(plan.errors).toEqual([])
+    await applyProject(paubox.api, { files, plan_id: plan.plan_id })
     expect(paubox.writes()).toEqual([
-      { method: 'POST', path: '/v1/email/receiving/domains/3/mailboxes', body: { name: 'billing', password: 's3cret' } },
+      { method: 'POST', path: '/v1/email/receiving/domains/3/mailboxes', body: { name: 'billing' } },
     ])
   })
 

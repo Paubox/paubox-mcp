@@ -1702,13 +1702,11 @@ const mcpHandler = createMcpHandler(
       {
         domainId: z.string().min(1, "Domain ID is required"),
         name: z.string().min(1, "Mailbox name is required"),
-        password: z.string().min(1, "Password is required"),
         quota_bytes: z.number().int().positive().optional().describe("Mailbox quota in bytes"),
       },
-      async ({ domainId, name, password, quota_bytes }: {
+      async ({ domainId, name, quota_bytes }: {
         domainId: string;
         name: string;
-        password: string;
         quota_bytes?: number;
       }) => {
         try {
@@ -1716,7 +1714,7 @@ const mcpHandler = createMcpHandler(
           if (!apiKey) {
             return { content: [{ type: "text", text: MISSING_CREDENTIALS_ERROR }] }
           }
-          return jsonText(await createReceivingClient({ apiKey }).createMailbox(domainId, { name, password, quota_bytes }))
+          return jsonText(await createReceivingClient({ apiKey }).createMailbox(domainId, { name, quota_bytes }))
         } catch (error) {
           return { content: [{ type: "text", text: receivingFailureText("create receiving mailbox", error) }] }
         }
@@ -1997,10 +1995,7 @@ const mcpHandler = createMcpHandler(
         }
       }
     )
-    // paubox.toml: the account as code, shared with the stdio build. The
-    // hosted server can't see the caller's environment, so no env: a new
-    // mailbox's env(VAR) password is a plan error pointing at
-    // create_receiving_mailbox instead.
+    // paubox.toml: the account as code, shared with the stdio build.
     registerProjectTools(server, {
       getApi: () => {
         const { apiKey } = resolveCredentials()
