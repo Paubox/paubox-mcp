@@ -123,6 +123,12 @@ export function createReceivingClient({
   http = axios.request,
 }: ReceivingClientOptions) {
   async function send(config: AxiosRequestConfig) {
+    // encodeURIComponent leaves "." and ".." as they are, and the URL parser
+    // collapses such a segment, so an id of ".." would retarget the request at
+    // the parent resource (DELETE .../mailboxes/.. deletes the whole domain).
+    if ((config.url ?? '').split('/').some((segment) => /^(?:\.|%2e){1,2}$/i.test(segment))) {
+      throw new Error('An ID cannot be "." or "..".')
+    }
     const res = await http({
       ...config,
       url: `${baseUrl}${config.url}`,
