@@ -9,5 +9,7 @@ module.exports = {
     }],
   },
   extensionsToTreatAsEsm: ['.ts'],
-  testPathIgnorePatterns: ['/node_modules/', 'test-helpers\\.ts$'],
+  // .claude/ holds local Claude Code worktrees: full, often stale copies of the repo
+  testPathIgnorePatterns: ['/node_modules/', 'test-helpers\\.ts$', '<rootDir>/.claude/'],
+  modulePathIgnorePatterns: ['<rootDir>/.claude/'],
 };
