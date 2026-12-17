@@ -1840,17 +1840,11 @@ const mcpHandler = createMcpHandler(
           if (!apiKey) {
             return { content: [{ type: "text", text: MISSING_CREDENTIALS_ERROR }] }
           }
-          const attachment = await createReceivingClient({ apiKey }).getReceivedEmailAttachment(emailId, id)
-          if (attachment.size > RECEIVED_ATTACHMENT_MAX_BYTES) {
-            return {
-              content: [
-                {
-                  type: "text",
-                  text: `Failed to get received email attachment: the attachment is ${attachment.size} bytes, which exceeds the ${RECEIVED_ATTACHMENT_MAX_BYTES} byte limit for tool output. Fetch it from the attachment's download_url instead.`,
-                },
-              ],
-            }
-          }
+          // The client refuses an attachment over the limit before reading more
+          // than the limit of it; the refusal reaches the catch below.
+          const attachment = await createReceivingClient({ apiKey }).getReceivedEmailAttachment(emailId, id, {
+            maxBytes: RECEIVED_ATTACHMENT_MAX_BYTES,
+          })
           return jsonText({
             email_id: emailId,
             attachment_id: id,
