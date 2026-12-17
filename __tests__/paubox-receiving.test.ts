@@ -224,6 +224,20 @@ describe('deleteMailbox', () => {
     expect(calls[0].url).toContain('/receiving/domains/d1/mailboxes/m1')
     expect(calls[0].method).toBe('delete')
   })
+
+  // The URL parser collapses a "." or ".." segment, so DELETE .../mailboxes/..
+  // would delete the whole receiving domain.
+  it.each(['..', '.'])('refuses a mailbox id of %j without sending a request', async (mailboxId) => {
+    const { fn, calls } = fakeHttp()
+    await expect(client(fn).deleteMailbox('d1', mailboxId)).rejects.toThrow('An ID cannot be "." or "..".')
+    expect(calls).toHaveLength(0)
+  })
+
+  it('refuses a ".." domain id on any call', async () => {
+    const { fn, calls } = fakeHttp()
+    await expect(client(fn).getDomain('..')).rejects.toThrow('An ID cannot be "." or "..".')
+    expect(calls).toHaveLength(0)
+  })
 })
 
 describe('listReceivedEmails', () => {
