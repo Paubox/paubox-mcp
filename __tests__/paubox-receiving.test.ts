@@ -1,3 +1,10 @@
+import { jest } from '@jest/globals'
+import axios, { type InternalAxiosRequestConfig } from 'axios'
+import dns from 'dns'
+import fs from 'fs'
+import net from 'net'
+import path from 'path'
+import { Readable } from 'stream'
 import {
   createReceivingClient,
   filenameFromContentDisposition,
@@ -5,6 +12,7 @@ import {
   ReceivingHttpRequest,
 } from '../lib/paubox-receiving'
 import { EMAIL_API_BASE_URL } from '../lib/paubox-email'
+import { currentToolContext, installAxiosIdentity, runTool, type ToolFailure } from '../lib/client-identity'
 
 type HttpConfig = Parameters<ReceivingHttpRequest>[0]
 type HttpResponse = Awaited<ReturnType<ReceivingHttpRequest>>
@@ -238,6 +246,14 @@ describe('deleteMailbox', () => {
     await expect(client(fn).getDomain('..')).rejects.toThrow('An ID cannot be "." or "..".')
     expect(calls).toHaveLength(0)
   })
+
+  it('refuses a ".." attachment id on the streamed attachment download too', async () => {
+    const { fn, calls } = fakeHttp()
+    await expect(client(fn).getReceivedEmailAttachment('e1', '..', { maxBytes: 1024 })).rejects.toThrow(
+      'An ID cannot be "." or "..".',
+    )
+    expect(calls).toHaveLength(0)
+  })
 })
 
 describe('listReceivedEmails', () => {
@@ -287,7 +303,7 @@ describe('getReceivedEmailAttachment', () => {
     return { status: 200, data: PDF_BYTES, headers }
   }
 
-  it('GETs /receiving/:emailId/attachments/:attachmentId as raw bytes', async () => {
+  it('GETs /receiving/:emailId/attachments/:attachmentId as a byte stream', async () => {
     const { fn, calls } = fakeHttp(async () =>
       attachmentResponse({
         'content-type': 'application/pdf',
@@ -299,7 +315,7 @@ describe('getReceivedEmailAttachment', () => {
       `${EMAIL_API_BASE_URL}/receiving/${EMAIL_ID}/attachments/${ATTACHMENT_ID}`,
     )
     expect(calls[0].method).toBe('get')
-    expect(calls[0].responseType).toBe('arraybuffer')
+    expect(calls[0].responseType).toBe('stream')
   })
 
   it('returns the bytes with content type, filename, and size from the headers', async () => {
@@ -365,6 +381,267 @@ describe('getReceivedEmailAttachment', () => {
     const error = await captureError(client(fn).getReceivedEmailAttachment(EMAIL_ID, ATTACHMENT_ID))
     expect(error.status).toBe(502)
     expect(error.message).toContain('Bad Gateway')
+  })
+})
+
+// The size-limit tests feed the client bodies it must refuse. None of them may
+// reach the network or the disk: every socket connect and name lookup, and any
+// open of a path outside the repo, is stubbed to throw and recorded, and a
+// recorded call fails the test.
+function forbidNetworkAndOutsideFiles() {
+  const hits: string[] = []
+  const root = process.cwd()
+  const outside = (target: unknown) => {
+    const name = target instanceof URL ? target.href : String(target)
+    return (
+      name.startsWith('file:') ||
+      name.split(/[\\/]/).includes('..') ||
+      (path.isAbsolute(name) && path.relative(root, name).startsWith('..'))
+    )
+  }
+  const block = (what: string) =>
+    (() => {
+      hits.push(what)
+      throw new Error(`${what} is blocked in this test`)
+    }) as never
+  const openInsideOnly = (what: string, owner: object, real: unknown) =>
+    ((...args: unknown[]) => {
+      if (outside(args[0])) {
+        hits.push(`${what} ${String(args[0])}`)
+        throw new Error(`${what} outside the repo is blocked in this test`)
+      }
+      return Reflect.apply(real as (...args: unknown[]) => unknown, owner, args)
+    }) as never
+  const real = { open: fs.open, openSync: fs.openSync, promisesOpen: fs.promises.open }
+  const spies = [
+    jest.spyOn(net.Socket.prototype, 'connect').mockImplementation(block('socket connect')),
+    jest.spyOn(dns, 'lookup').mockImplementation(block('dns.lookup')),
+    jest.spyOn(dns.promises, 'lookup').mockImplementation(block('dns.promises.lookup')),
+    jest.spyOn(fs, 'open').mockImplementation(openInsideOnly('fs.open', fs, real.open)),
+    jest.spyOn(fs, 'openSync').mockImplementation(openInsideOnly('fs.openSync', fs, real.openSync)),
+    jest.spyOn(fs.promises, 'open').mockImplementation(
+      openInsideOnly('fs.promises.open', fs.promises, real.promisesOpen),
+    ),
+  ]
+  return { hits, restore: () => spies.forEach((spy) => spy.mockRestore()) }
+}
+
+// A body that never ends. It counts the chunks it hands out, so a test can
+// show the client stopped reading rather than drained it.
+function endlessBody(chunkSize = 100, fill = 'a') {
+  const pulled = { chunks: 0 }
+  const stream = Readable.from(
+    (function* () {
+      for (;;) {
+        pulled.chunks += 1
+        yield Buffer.alloc(chunkSize, fill)
+      }
+    })(),
+  )
+  return { stream, pulled }
+}
+
+function finiteBody(size: number, chunkSize = 100) {
+  const chunks: Buffer[] = []
+  for (let offset = 0; offset < size; offset += chunkSize) {
+    chunks.push(Buffer.alloc(Math.min(chunkSize, size - offset), 'b'))
+  }
+  return Readable.from(chunks)
+}
+
+describe('getReceivedEmailAttachment with maxBytes', () => {
+  const LIMIT = 1000
+  let guard: ReturnType<typeof forbidNetworkAndOutsideFiles>
+
+  beforeEach(() => {
+    guard = forbidNetworkAndOutsideFiles()
+  })
+  afterEach(() => {
+    guard.restore()
+    expect(guard.hits).toEqual([])
+  })
+
+  it('refuses an attachment whose Content-Length is over maxBytes without reading the body', async () => {
+    const { stream, pulled } = endlessBody()
+    const { fn } = fakeHttp(async () => ({
+      status: 200,
+      data: stream,
+      headers: { 'content-type': 'application/pdf', 'content-length': '2097152' },
+    }))
+    const error = await captureError(
+      client(fn).getReceivedEmailAttachment(EMAIL_ID, ATTACHMENT_ID, { maxBytes: LIMIT }),
+    )
+    expect(error.status).toBeUndefined()
+    expect(error.message).toBe(
+      "the attachment is 2097152 bytes, which exceeds the 1000 byte limit for tool output. Fetch it from the attachment's download_url instead.",
+    )
+    expect(stream.destroyed).toBe(true)
+    expect(pulled.chunks).toBe(0)
+  })
+
+  it('stops reading a body without Content-Length once it passes maxBytes', async () => {
+    const { stream, pulled } = endlessBody()
+    const { fn } = fakeHttp(async () => ({ status: 200, data: stream, headers: {} }))
+    const error = await captureError(
+      client(fn).getReceivedEmailAttachment(EMAIL_ID, ATTACHMENT_ID, { maxBytes: LIMIT }),
+    )
+    expect(error.message).toBe(
+      "the attachment exceeds the 1000 byte limit for tool output. Fetch it from the attachment's download_url instead.",
+    )
+    expect(stream.destroyed).toBe(true)
+    // Ten chunks fit and the eleventh crosses the limit; allow a little read-ahead.
+    expect(pulled.chunks).toBeLessThan(20)
+  })
+
+  it('stops reading a body that runs past the Content-Length it declared', async () => {
+    const { stream, pulled } = endlessBody()
+    const { fn } = fakeHttp(async () => ({ status: 200, data: stream, headers: { 'content-length': '500' } }))
+    const error = await captureError(
+      client(fn).getReceivedEmailAttachment(EMAIL_ID, ATTACHMENT_ID, { maxBytes: LIMIT }),
+    )
+    expect(error.message).toBe(
+      "the attachment exceeds the 1000 byte limit for tool output. Fetch it from the attachment's download_url instead.",
+    )
+    expect(stream.destroyed).toBe(true)
+    expect(pulled.chunks).toBeLessThan(20)
+  })
+
+  it('returns an attachment of exactly maxBytes', async () => {
+    const { fn } = fakeHttp(async () => ({
+      status: 200,
+      data: finiteBody(LIMIT),
+      headers: { 'content-length': String(LIMIT) },
+    }))
+    const result = await client(fn).getReceivedEmailAttachment(EMAIL_ID, ATTACHMENT_ID, { maxBytes: LIMIT })
+    expect(result.size).toBe(LIMIT)
+    expect(result.content.equals(Buffer.alloc(LIMIT, 'b'))).toBe(true)
+  })
+
+  it('reads a whole streamed body when no maxBytes is given', async () => {
+    const { fn } = fakeHttp(async () => ({ status: 200, data: finiteBody(5000), headers: {} }))
+    const result = await client(fn).getReceivedEmailAttachment(EMAIL_ID, ATTACHMENT_ID)
+    expect(result.size).toBe(5000)
+    expect(result.content.equals(Buffer.alloc(5000, 'b'))).toBe(true)
+  })
+
+  it('refuses a buffered body over maxBytes, giving its size', async () => {
+    const { fn } = fakeHttp(async () => ({ status: 200, data: Buffer.alloc(LIMIT + 1), headers: {} }))
+    const error = await captureError(
+      client(fn).getReceivedEmailAttachment(EMAIL_ID, ATTACHMENT_ID, { maxBytes: LIMIT }),
+    )
+    expect(error.message).toBe(
+      "the attachment is 1001 bytes, which exceeds the 1000 byte limit for tool output. Fetch it from the attachment's download_url instead.",
+    )
+  })
+
+  it('reports the API error, not the limit, for an error response with a large body', async () => {
+    const { stream, pulled } = endlessBody()
+    const { fn } = fakeHttp(async () => ({
+      status: 502,
+      data: stream,
+      headers: { 'content-length': '2097152' },
+    }))
+    const error = await captureError(
+      client(fn).getReceivedEmailAttachment(EMAIL_ID, ATTACHMENT_ID, { maxBytes: LIMIT }),
+    )
+    expect(error.status).toBe(502)
+    expect(error.message).toMatch(/^Paubox Receiving API error \(HTTP 502\): a+$/)
+    expect(stream.destroyed).toBe(true)
+    expect(pulled.chunks).toBeLessThan(20)
+  })
+
+  it('decodes a streamed JSON error body', async () => {
+    const { fn } = fakeHttp(async () => ({
+      status: 404,
+      data: Readable.from([Buffer.from(JSON.stringify({ message: 'attachment not found' }))]),
+      headers: {},
+    }))
+    const error = await captureError(
+      client(fn).getReceivedEmailAttachment(EMAIL_ID, ATTACHMENT_ID, { maxBytes: LIMIT }),
+    )
+    expect(error.status).toBe(404)
+    expect(error.message).toBe('attachment not found')
+  })
+})
+
+// The hosted server's path: the global axios instance with the identity
+// interceptor, inside runTool with the onFailure hook the server reports to
+// Sentry from. The axios adapter is faked, so nothing leaves the process.
+describe('oversized attachment through the hosted wiring', () => {
+  const MAX_BYTES = 1024 * 1024
+  const REQUEST_ID = /^pbmcp-[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/
+  const realAdapter = axios.defaults.adapter
+  let guard: ReturnType<typeof forbidNetworkAndOutsideFiles>
+
+  beforeAll(() => installAxiosIdentity(axios))
+  beforeEach(() => {
+    guard = forbidNetworkAndOutsideFiles()
+  })
+  afterEach(() => {
+    axios.defaults.adapter = realAdapter
+    guard.restore()
+    expect(guard.hits).toEqual([])
+  })
+
+  async function callTool(headers: Record<string, string>) {
+    const { stream } = endlessBody(64 * 1024, 'c')
+    const seen: InternalAxiosRequestConfig[] = []
+    axios.defaults.adapter = async (config) => {
+      seen.push(config)
+      return { data: stream, status: 200, statusText: 'OK', headers, config }
+    }
+    const failures: ToolFailure[] = []
+    let calls: unknown
+    // Mirrors the get_received_email_attachment handler in app/[transport]/route.ts.
+    const out = (await runTool(
+      'get_received_email_attachment',
+      async () => {
+        try {
+          const attachment = await createReceivingClient({ apiKey: 'pk_receiving_test' })
+            .getReceivedEmailAttachment(EMAIL_ID, ATTACHMENT_ID, { maxBytes: MAX_BYTES })
+          return { content: [{ type: 'text', text: `size ${attachment.size}` }] }
+        } catch (error) {
+          return {
+            content: [{ type: 'text', text: `Failed to get received email attachment: ${(error as Error).message}` }],
+          }
+        } finally {
+          calls = currentToolContext()!.calls.map(({ status, networkError }) => ({ status, networkError }))
+        }
+      },
+      { onFailure: (failure) => failures.push(failure) },
+    )) as { content: { type: string; text: string }[] }
+    return { out, failures, seen, calls, stream }
+  }
+
+  it('answers with the ordinary refusal, tracked as the 200 it was: no request ID, no failure report', async () => {
+    const { out, failures, seen, calls, stream } = await callTool({ 'content-type': 'application/pdf' })
+    expect(seen[0].responseType).toBe('stream')
+    expect(seen[0].headers.get('X-Request-Id')).toMatch(REQUEST_ID)
+    expect(calls).toEqual([{ status: 200, networkError: undefined }])
+    expect(out.content).toEqual([
+      {
+        type: 'text',
+        text: "Failed to get received email attachment: the attachment exceeds the 1048576 byte limit for tool output. Fetch it from the attachment's download_url instead.",
+      },
+    ])
+    expect(out.content[0].text).not.toContain('Paubox request ID')
+    expect(failures).toEqual([])
+    expect(stream.destroyed).toBe(true)
+  })
+
+  it('gives the size, as before, when the response declares a Content-Length', async () => {
+    const { out, failures, calls } = await callTool({
+      'content-type': 'application/pdf',
+      'content-length': '26214400',
+    })
+    expect(calls).toEqual([{ status: 200, networkError: undefined }])
+    expect(out.content).toEqual([
+      {
+        type: 'text',
+        text: "Failed to get received email attachment: the attachment is 26214400 bytes, which exceeds the 1048576 byte limit for tool output. Fetch it from the attachment's download_url instead.",
+      },
+    ])
+    expect(failures).toEqual([])
   })
 })
 

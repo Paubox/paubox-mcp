@@ -343,6 +343,24 @@ describe('staging findings', () => {
     expect(plan.errors).toEqual([expect.stringContaining('(ids 11, 12, 13)')])
   })
 
+  it('lists at most ten ids per same-name error, and adopts a lone match once', async () => {
+    const paubox = fakePaubox()
+    paubox.state.templates = [
+      ...Array.from({ length: 25 }, (_, k) => ({ id: 100 + k, name: 'dup', body: 'b' })),
+      { id: 5, name: 'welcome', body: 'Hello {{name}}' },
+    ]
+    const entry = (name: string) => `[[templates]]\nname = "${name}"\nfile = "t.hbs"\n`
+    const plan = await planProject(paubox.api, {
+      files: { 'paubox.toml': `version = 1\n${entry('dup')}${entry('dup')}${entry('welcome')}${entry('welcome')}`, 't.hbs': 'x' },
+    })
+    const message = (i: number) =>
+      `templates[${i}]: 25 templates on this account are named "dup" ` +
+      '(ids 100, 101, 102, 103, 104, 105, 106, 107, 108, 109 and 15 more). Add the id of the one this entry is.'
+    expect(plan.errors).toEqual([message(0), message(1)])
+    expect(plan.changes.map((c) => `${c.action} ${c.target}`)).toEqual(['create welcome', 'update welcome (5)'])
+    expect(paubox.writes()).toEqual([])
+  })
+
   it('renames in place, and rejects duplicate ids but not duplicate names', async () => {
     const paubox = fakePaubox()
     const { files } = await pullProject(paubox.api, { sections: ['templates'] })

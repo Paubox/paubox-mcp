@@ -849,6 +849,9 @@ function sameSet(a: string[], b: string[]): boolean {
 
 const dnsKey = (r: DnsExpectation) => [r.purpose, r.type.toUpperCase(), r.name.toLowerCase(), r.value, r.required].join("\u0000")
 
+/** How many ids a same-name template error lists before "and N more". */
+const MAX_LISTED_TEMPLATE_IDS = 10
+
 class Planner {
   readonly plan: Plan
 
@@ -1103,17 +1106,31 @@ class Planner {
       unmatched.delete(existing.id)
       pairs.push([i, existing])
     })
+    // Group what the ids left by name once, so each id-less entry is a lookup
+    // rather than a scan of every remote template (entries × templates work).
+    const byName = new Map<string, RemoteTemplate[]>()
+    for (const t of unmatched.values()) {
+      const group = byName.get(t.name)
+      if (group) group.push(t)
+      else byName.set(t.name, [t])
+    }
     local.forEach((template, i) => {
       if (template.id !== undefined) return
-      const sameName = [...unmatched.values()].filter((t) => t.name === template.name)
+      const sameName = byName.get(template.name) ?? []
       if (sameName.length > 1) {
+        // A bounded list per entry, so many entries can't multiply a long one.
+        const listed = sameName.slice(0, MAX_LISTED_TEMPLATE_IDS).map((t) => t.id).join(", ")
+        const more = sameName.length > MAX_LISTED_TEMPLATE_IDS ? ` and ${sameName.length - MAX_LISTED_TEMPLATE_IDS} more` : ""
         this.plan.errors.push(
           `templates[${i}]: ${sameName.length} templates on this account are named "${template.name}" ` +
-            `(ids ${sameName.map((t) => t.id).join(", ")}). Add the id of the one this entry is.`
+            `(ids ${listed}${more}). Add the id of the one this entry is.`
         )
         return
       }
-      if (sameName[0]) unmatched.delete(sameName[0].id)
+      if (sameName[0]) {
+        unmatched.delete(sameName[0].id)
+        byName.delete(template.name)
+      }
       pairs.push([i, sameName[0]])
     })
     pairs.sort(([a], [b]) => a - b)
