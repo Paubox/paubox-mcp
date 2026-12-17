@@ -29,7 +29,7 @@ The rest of this README covers self-hosting and local development.
 
 Vercel teams can install Paubox from Vercel. The install puts a Paubox API key in the projects the team picks, as an encrypted `PAUBOX_API_KEY` environment variable, so their app can send secure email without copying a key.
 
-1. Vercel opens `/vercel/install` in a popup. The team picks projects, then signs in to Paubox and approves on the same approval page AI clients use. Both pages name the Vercel team that gets the key.
+1. Vercel opens `/vercel/install` in a popup. The installer signs in with Vercel, and must be an owner or member of the installing team. They pick projects, then sign in to Paubox and approve on the same approval page AI clients use. Both pages name the Vercel team that gets the key.
 2. `/oauth/callback` redeems the approval with IAM for a key and writes it to each picked project. A project that already has its own `PAUBOX_API_KEY` keeps it.
 3. **Configure** in Vercel opens `/vercel/configure`. The visitor signs in with Vercel first, and must be an owner or member of the team that installed Paubox. Unchecking a project removes the key from it. Checking a new one creates a new key for that project only; existing projects keep theirs.
 4. Uninstalling Paubox from Vercel calls `/vercel/webhook`, which revokes every key the installation created.

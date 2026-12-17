@@ -15,9 +15,16 @@ import {
   vercelConfig,
   type InstallationAccess,
 } from '../../../../lib/vercel'
-import { projectPicker, VERCEL_COOKIE, vercelCookie, vercelDone } from '../../../../lib/vercel-flow'
+import {
+  projectPicker,
+  VERCEL_COOKIE,
+  VERCEL_INTEGRATIONS,
+  VERCEL_SIGN_IN_CALLBACK,
+  vercelCookie,
+  vercelDone,
+} from '../../../../lib/vercel-flow'
 
-// Sign in with Vercel returns here with `?code&state` or `?error&state`.
+// Sign in with Vercel returns here, for install and Configure, with `?code&state` or `?error&state`.
 export async function GET(request: NextRequest) {
   const config = vercelConfig()
   const signIn = signInConfig()
@@ -26,18 +33,25 @@ export async function GET(request: NextRequest) {
   const session = config && cookie ? await openVercelSession(cookie) : null
   const code = params.get('code')
   const clearCookie = { 'Set-Cookie': vercelCookie('', 0) }
+  // No Set-Cookie here: a refreshed or stray callback mustn't end a sign-in still in progress.
   if (!config || !signIn || !session || session.verified || !session.verifier || params.get('state') !== session.state) {
-    return messagePage(400, 'Sign-In Expired', ['Open Configure from the Paubox integration in Vercel again.'], undefined, clearCookie)
+    return messagePage(400, 'Sign-In Expired', ['Open Paubox from your Vercel integrations and try again.'])
   }
-  if (!code) return vercelDone(null, 'Not Signed In', ['Sign in to Vercel to change which projects have Paubox.'], false, clearCookie)
+  const { installationId, mode, next } = session
+  // The install code is spent by now, so an install that stops here continues from Configure.
+  const retry =
+    mode === 'install'
+      ? 'Paubox is installed, but no project has a key yet. Use Configure on the Paubox integration in Vercel to pick projects.'
+      : 'Open Configure on the Paubox integration in Vercel to try again.'
+  if (!code) return vercelDone(next, 'Not Signed In', [`You didn't sign in to Vercel. ${retry}`], false, clearCookie)
 
   try {
-    const userToken = await exchangeUserCode(config, code, session.verifier, `${getPublicOrigin(request)}/vercel/configure/callback`)
+    const userToken = await exchangeUserCode(config, code, session.verifier, `${getPublicOrigin(request)}${VERCEL_SIGN_IN_CALLBACK}`)
     let access: InstallationAccess
     let allowed: boolean
     try {
-      access = await installationAccess(config, session.installationId)
-      allowed = await canManageInstallation(userToken, session.installationId, access.teamId)
+      access = await installationAccess(config, installationId)
+      allowed = await canManageInstallation(userToken, installationId, access.teamId)
     } finally {
       await revokeUserToken(config, userToken)
     }
@@ -45,17 +59,24 @@ export async function GET(request: NextRequest) {
       return messagePage(
         403,
         'Not Allowed',
-        ['Only an owner or member of the Vercel team that installed Paubox can change its projects.'],
-        undefined,
+        [
+          'Only an owner or member of the Vercel team that installed Paubox can choose its projects.',
+          'Signed in to Vercel with another account? Sign in with the right one, then use Configure on the Paubox integration.',
+        ],
+        // Not `next`: an outsider's `next` came with a forwarded link.
+        { url: VERCEL_INTEGRATIONS, label: 'Return to Vercel', auto: false },
         clearCookie,
       )
     }
     const [team, projects] = await Promise.all([installationTeam(access), listProjects(access)])
-    const current = await projectsWithOurKey(access, projects, session.installationId)
-    const verified = await sealVercelSession({ installationId: session.installationId, verified: true, team, next: null })
-    return projectPicker(signIn, team, projects, current, 'configure', vercelCookie(verified, SIGN_IN_TTL_SECONDS))
+    // Projects that have our key stay checked on install too, so Continue never removes one.
+    const checked = await projectsWithOurKey(access, projects, installationId)
+    const first = projects.find((p) => p.id === session.preselect) ?? projects[0]
+    if (mode === 'install' && first) checked.add(first.id)
+    const verified = await sealVercelSession({ installationId, verified: true, mode, team, next })
+    return projectPicker(signIn, team, projects, checked, mode, vercelCookie(verified, SIGN_IN_TTL_SECONDS))
   } catch (err) {
     Sentry.captureException(err)
-    return vercelDone(null, 'Could Not Reach Vercel', ['Try again in a moment.'], false, clearCookie)
+    return vercelDone(next, 'Could Not Reach Vercel', [retry], false, clearCookie)
   }
 }

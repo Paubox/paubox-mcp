@@ -53,6 +53,7 @@ let pageSize: number
 let installTokenStatus: number
 let configurationTeam: string | null
 let envPostStatus: number | null
+let configurationStatus: number | null
 let team: { name?: string; slug?: string } | null
 let envCreates: Array<{ projectId: string; query: string }>
 const revokedUserTokens: string[] = []
@@ -92,6 +93,7 @@ function vercelHandler(req: http.IncomingMessage, res: http.ServerResponse, raw:
     return json(200, {})
   }
   if (req.method === 'GET' && path === `/v1/integrations/configuration/${INSTALLATION}`) {
+    if (configurationStatus) return json(configurationStatus, {})
     return auth === 'Bearer user-member' && url.searchParams.get('teamId') === TEAM
       ? json(200, { id: INSTALLATION, teamId: configurationTeam })
       : json(403, {})
@@ -219,6 +221,7 @@ beforeEach(() => {
   revokeStatus = 204
   revokeKeyStatus = 204
   envPostStatus = null
+  configurationStatus = null
   redeemStatus = null
 })
 
@@ -260,7 +263,7 @@ describe('lib/vercel', () => {
   it.each([
     ['a spent or unknown code', 'spent-code'],
     ['a response without a real installation ID', 'odd-code'],
-  ])('throws on %s', async (_, code) => {
+  ])('throws on %s', async (_: string, code: string) => {
     await expect(exchangeInstallCode(vercelConfig()!, code, 'https://mcp.paubox.test/vercel/install')).rejects.toThrow()
   })
 
@@ -304,7 +307,7 @@ describe('lib/vercel', () => {
       ['Vercel fails', null],
       ['the team has no slug', { name: 'Acme Health' }],
       ['the slug is not a slug', { name: 'Acme Health', slug: 'acme health' }],
-    ])('throws when %s, rather than show no team', async (_, answer) => {
+    ])('throws when %s, rather than show no team', async (_: string, answer: typeof team) => {
       team = answer
       await expect(installationTeam(access)).rejects.toThrow()
     })
@@ -336,7 +339,7 @@ describe('lib/vercel', () => {
     [429, 'failed'],
     [403, 'failed'],
     [503, 'failed'],
-  ])('reads a %i from Vercel as %s', async (status, outcome) => {
+  ])('reads a %i from Vercel as %s', async (status: number, outcome: string) => {
     envPostStatus = status
     await expect(addApiKeyEnv(access, 'prj_web', 'pk_new')).resolves.toBe(outcome)
   })
@@ -354,14 +357,19 @@ describe('lib/vercel', () => {
   })
 
   describe('canManageInstallation', () => {
-    it.each(['OWNER', 'MEMBER'])('allows a team %s who can read the installation', async (role) => {
+    it.each(['OWNER', 'MEMBER'])('allows a team %s who can read the installation', async (role: string) => {
       teamRole = role
       await expect(canManageInstallation('user-member', INSTALLATION, TEAM)).resolves.toBe(true)
     })
 
-    it.each(['DEVELOPER', 'VIEWER', 'BILLING', 'CONTRIBUTOR'])('refuses a team %s', async (role) => {
+    it.each(['DEVELOPER', 'VIEWER', 'BILLING', 'CONTRIBUTOR'])('refuses a team %s', async (role: string) => {
       teamRole = role
       await expect(canManageInstallation('user-member', INSTALLATION, TEAM)).resolves.toBe(false)
+    })
+
+    it.each([503, 429])('throws on a %i, so an outage reads as "try again", not "not allowed"', async (status: number) => {
+      configurationStatus = status
+      await expect(canManageInstallation('user-member', INSTALLATION, TEAM)).rejects.toThrow(`failed with ${status}`)
     })
 
     it('refuses someone who cannot read the installation', async () => {
@@ -400,7 +408,7 @@ describe('lib/vercel', () => {
       ['no signature', null],
       ['a signature by another secret', createHmac('sha1', 'other').update(body).digest('hex')],
       ['a truncated signature', signed.slice(0, 20)],
-    ])('refuses %s', (_, signature) => {
+    ])('refuses %s', (_: string, signature: string | null) => {
       expect(validWebhookSignature(vercelConfig()!, body, signature)).toBe(false)
     })
   })
@@ -409,9 +417,22 @@ describe('lib/vercel', () => {
 // ---- Routes ----
 const install = (query: Record<string, string>) => request(testServer.baseUrl).get('/vercel/install').query(query)
 
-async function picker(query: Record<string, string> = { code: 'install-code', configurationId: INSTALLATION, next: NEXT }) {
-  const res = await install(query)
-  return { res, cookie: cookieValue(res, VERCEL_COOKIE)! }
+/** Come back from (mock) Sign in with Vercel to the shared callback, as `userCode`'s user or with `error`. */
+function returnFromVercel(start: request.Response, userCode: string | null = 'member-code') {
+  const state = new URL(start.headers['location'] as string).searchParams.get('state')!
+  return request(testServer.baseUrl)
+    .get('/vercel/configure/callback')
+    .query(userCode ? { code: userCode, state } : { error: 'access_denied', state })
+    .set('Cookie', cookieValue(start, VERCEL_COOKIE)!)
+}
+
+const DEFAULT_INSTALL = { code: 'install-code', configurationId: INSTALLATION, next: NEXT }
+
+/** Install, then sign in with Vercel: the picker, and the verified cookie it set. */
+async function picker(query: Record<string, string> = DEFAULT_INSTALL, userCode = 'member-code') {
+  const start = await install(query)
+  const res = await returnFromVercel(start, userCode)
+  return { start, res, cookie: cookieValue(res, VERCEL_COOKIE)! }
 }
 
 const submit = (cookie: string | undefined, body: string) => {
@@ -433,7 +454,64 @@ function checkedProjects(html: string): string[] {
 }
 
 describe('GET /vercel/install', () => {
-  it('shows the projects the installation reaches, first one checked, and seals the installation into a cookie', async () => {
+  it('sends the installer to Sign in with Vercel before showing any project', async () => {
+    const start = await install(DEFAULT_INSTALL)
+
+    expect(start.status).toBe(302)
+    const url = new URL(start.headers['location'] as string)
+    expect(`${url.origin}${url.pathname}`).toBe('https://vercel.com/oauth/authorize')
+    expect(url.searchParams.get('redirect_uri')).toBe(`${testServer.baseUrl}/vercel/configure/callback`)
+    expect(url.searchParams.get('code_challenge')).toMatch(/^[A-Za-z0-9_-]{43}$/)
+    expect(installExchanges[0].redirect_uri).toBe(`${testServer.baseUrl}/vercel/install`)
+    // Not yet proven: the cookie can't be used to key a project.
+    const res = await submit(cookieValue(start, VERCEL_COOKIE), 'project=prj_web')
+    expect(res.status).toBe(400)
+    expect(envCreates).toHaveLength(0)
+  })
+
+  it('refuses someone outside the installing team, so a forwarded install link gets nowhere', async () => {
+    const { res, cookie } = await picker(DEFAULT_INSTALL, 'outsider-code')
+
+    expect(res.status).toBe(403)
+    expect(res.text).toContain('Only an owner or member of the Vercel team that installed Paubox can choose its projects.')
+    expect(res.text).not.toContain('name="project"')
+    expect(res.text).not.toContain('Acme Health')
+    expect(cookie).toBe(`${VERCEL_COOKIE}=`)
+    expect(revokedUserTokens).toEqual(['user-outsider'])
+    expect(res.text).toContain('Signed in to Vercel with another account?')
+    // Back to the integrations list, not to the forwarded link's `next`.
+    expect(res.text).toContain('href="https://vercel.com/dashboard/integrations"')
+    expect(res.text).not.toContain(NEXT)
+  })
+
+  it('says Vercel failed, not "not allowed", when the role check hits an outage', async () => {
+    configurationStatus = 503
+    const { res } = await picker()
+
+    expect(res.status).toBe(200)
+    expect(res.text).toContain('Could Not Reach Vercel')
+    expect(res.text).toContain('Use Configure on the Paubox integration in Vercel to pick projects.')
+    expect(unescapeHtml(res.text)).toContain(`<a class="open" href="${NEXT}">Return to Vercel</a>`)
+    expect(revokedUserTokens).toEqual(['user-member'])
+  })
+
+  it('keeps projects that already have our key checked, so Continue never removes one', async () => {
+    envs.set('prj_docs', [{ id: 'env_ours', key: 'PAUBOX_API_KEY', value: 'pk_old', configurationId: INSTALLATION }])
+    const { res } = await picker()
+    expect(checkedProjects(res.text)).toEqual(['prj_web', 'prj_docs'])
+  })
+
+  it('links back to Vercel when the installer cancels signing in', async () => {
+    const res = await returnFromVercel(await install(DEFAULT_INSTALL), null)
+
+    expect(res.status).toBe(200)
+    expect(res.text).toContain('Not Signed In')
+    expect(res.text).toContain('Use Configure on the Paubox integration in Vercel to pick projects.')
+    expect(unescapeHtml(res.text)).toContain(`<a class="open" href="${NEXT}">Return to Vercel</a>`)
+    expect(userCodeExchanges).toHaveLength(0)
+  })
+
+  it('shows a team member the projects the installation reaches, first one checked, and seals the installation into a cookie', async () => {
     const { res, cookie } = await picker()
 
     expect(res.status).toBe(200)
@@ -448,7 +526,6 @@ describe('GET /vercel/install', () => {
     expect(res.headers['content-security-policy']).toContain("form-action 'self' https://next.paubox.test https://vercel.com;")
     expect(res.headers['content-security-policy']).toContain("frame-ancestors 'none'")
     expect(res.headers['cross-origin-opener-policy']).toBeUndefined()
-    expect(installExchanges[0].redirect_uri).toBe(`${testServer.baseUrl}/vercel/install`)
   })
 
   it("checks the Deploy button's new project instead of the first", async () => {
@@ -464,10 +541,10 @@ describe('GET /vercel/install', () => {
 
   it("shows no picker when it can't say whose projects they are", async () => {
     team = null
-    const res = await install({ code: 'install-code', next: NEXT })
+    const { res, cookie } = await picker()
     expect(res.text).toContain('Could Not Reach Vercel')
     expect(res.text).not.toContain('name="project"')
-    expect(cookieValue(res, VERCEL_COOKIE)).toBeUndefined()
+    expect(cookie).toBe(`${VERCEL_COOKIE}=`)
   })
 
   it('escapes project names', async () => {
@@ -482,7 +559,8 @@ describe('GET /vercel/install', () => {
     ['no next', { code: 'install-code' }],
     ['a next URL off vercel.com', { code: 'install-code', next: 'https://evil.example/' }],
     ['a next URL too long for the sign-in cookie', { code: 'install-code', next: `${NEXT}?${'x'.repeat(600)}` }],
-  ])('refuses %s without spending the code', async (_, query) => {
+    ['a next URL that only grows too long once encoded', { code: 'install-code', next: `${NEXT}?${'é'.repeat(100)}` }],
+  ])('refuses %s without spending the code', async (_: string, query: Record<string, string>) => {
     const res = await install(query)
     expect(res.status).toBe(400)
     expect(res.text).toContain('Install Link Not Valid')
@@ -546,7 +624,7 @@ describe('POST /vercel/projects and /oauth/callback: install', () => {
   })
 
   it('refuses a verified session that never learned the team', async () => {
-    const sealed = await sealVercelSession({ installationId: INSTALLATION, verified: true, next: NEXT })
+    const sealed = await sealVercelSession({ installationId: INSTALLATION, verified: true, mode: 'install', next: NEXT })
     const res = await submit(`${VERCEL_COOKIE}=${sealed}`, 'project=prj_web')
     expect(res.status).toBe(400)
     expect(redeems).toHaveLength(0)
@@ -657,10 +735,7 @@ describe('Configure', () => {
   async function signedInPicker(userCode = 'member-code') {
     const start = await configure(INSTALLATION)
     const signIn = new URL(start.headers['location'] as string)
-    const res = await request(testServer.baseUrl)
-      .get('/vercel/configure/callback')
-      .query({ code: userCode, state: signIn.searchParams.get('state')! })
-      .set('Cookie', cookieValue(start, VERCEL_COOKIE)!)
+    const res = await returnFromVercel(start, userCode)
     return { start, signIn, res, cookie: cookieValue(res, VERCEL_COOKIE) }
   }
 
@@ -673,6 +748,13 @@ describe('Configure', () => {
     expect(url.searchParams.get('redirect_uri')).toBe(`${testServer.baseUrl}/vercel/configure/callback`)
     expect(url.searchParams.get('code_challenge')).toMatch(/^[A-Za-z0-9_-]{43}$/)
     expect(cookieValue(res, VERCEL_COOKIE)).toBeDefined()
+  })
+
+  it('offers Configure again when the visitor cancels Sign in with Vercel', async () => {
+    const res = await returnFromVercel(await configure(INSTALLATION), null)
+    expect(res.text).toContain('Not Signed In')
+    expect(res.text).toContain('Open Configure on the Paubox integration in Vercel to try again.')
+    expect(res.text).not.toContain('no project has a key yet')
   })
 
   it('refuses an ID that is not an installation ID', async () => {
@@ -696,12 +778,12 @@ describe('Configure', () => {
   it.each([
     ['someone outside the team', 'outsider-code', 'MEMBER'],
     ['a team viewer', 'member-code', 'VIEWER'],
-  ])('refuses %s and revokes their Vercel token', async (_, code, role) => {
+  ])('refuses %s and revokes their Vercel token', async (_: string, code: string, role: string) => {
     teamRole = role
     const { res, cookie } = await signedInPicker(code)
 
     expect(res.status).toBe(403)
-    expect(res.text).toContain('Only an owner or member of the Vercel team that installed Paubox can change its projects.')
+    expect(res.text).toContain('Only an owner or member of the Vercel team that installed Paubox can choose its projects.')
     expect(revokedUserTokens).toHaveLength(1)
     expect(cookie).toBe(`${VERCEL_COOKIE}=`)
   })
@@ -722,6 +804,8 @@ describe('Configure', () => {
       .set('Cookie', cookieValue(start, VERCEL_COOKIE)!)
     expect(res.status).toBe(400)
     expect(userCodeExchanges).toHaveLength(0)
+    // A stray callback leaves the real sign-in's cookie alone.
+    expect(setCookies(res)).toHaveLength(0)
   })
 
   it('refuses to apply a pick from a session that has not passed Sign in with Vercel', async () => {
@@ -776,7 +860,7 @@ describe('POST /vercel/webhook', () => {
   it.each([
     ['no signature', undefined],
     ['a wrong signature', sign('{}')],
-  ])('refuses a request with %s', async (_, signature) => {
+  ])('refuses a request with %s', async (_: string, signature: string | undefined) => {
     const res = await webhook(removed, signature)
     expect(res.status).toBe(401)
     expect(revokes).toHaveLength(0)

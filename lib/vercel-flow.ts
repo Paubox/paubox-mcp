@@ -4,15 +4,25 @@ import { randomBytes } from 'crypto'
 import * as Sentry from '@sentry/nextjs'
 import { messagePage } from './client-redirect'
 import { revokeAuthorizedApp } from './iam-keys'
-import { sealSignIn, SIGN_IN_TTL_SECONDS, type VercelSignInFlow } from './oauth-jwt'
+import { sealSignIn, sealVercelSession, SIGN_IN_TTL_SECONDS, type VercelSession, type VercelSignInFlow } from './oauth-jwt'
 import { buildApprovalUrl, newPkcePair, newState, redeemGrant, signInCookie, type SignInConfig } from './paubox-sign-in'
-import { addApiKeyEnv, installationAccess, listProjects, vercelConfig, type Project } from './vercel'
+import {
+  addApiKeyEnv,
+  installationAccess,
+  listProjects,
+  vercelConfig,
+  vercelSignInUrl,
+  type Project,
+  type VercelConfig,
+} from './vercel'
 
 export const VERCEL_COOKIE = '__Host-paubox-vercel'
+// Install and Configure share it, so the Sign in with Vercel app registers one callback.
+export const VERCEL_SIGN_IN_CALLBACK = '/vercel/configure/callback'
 // Each new project's ID rides in the sign-in cookie, which must stay under 4 KB.
 export const MAX_NEW_PROJECTS = 50
 const VERCEL = 'https://vercel.com'
-const VERCEL_INTEGRATIONS = `${VERCEL}/dashboard/integrations`
+export const VERCEL_INTEGRATIONS = `${VERCEL}/dashboard/integrations`
 // `next` rides in the sign-in cookie beside the project IDs.
 const MAX_NEXT_LENGTH = 512
 
@@ -22,10 +32,10 @@ export function vercelCookie(value: string, maxAgeSeconds: number): string {
 
 /** Vercel's URL to finish an install. Only vercel.com, so it can't send the popup anywhere else. */
 export function vercelNextUrl(raw: string | null): string | null {
-  if (!raw || raw.length > MAX_NEXT_LENGTH) return null
+  if (!raw) return null
   try {
-    const url = new URL(raw)
-    return url.origin === VERCEL ? url.toString() : null
+    const url = new URL(raw).toString()
+    return new URL(url).origin === VERCEL && url.length <= MAX_NEXT_LENGTH ? url : null
   } catch {
     return null
   }
@@ -97,6 +107,28 @@ export function projectPicker(
       // Chrome checks form-action against the redirect that follows the POST too.
       'Content-Security-Policy': `default-src 'none'; style-src 'nonce-${nonce}'; img-src 'self'; form-action 'self' ${new URL(signIn.approvalUrl).origin} ${VERCEL}; base-uri 'none'; frame-ancestors 'none'`,
       'X-Frame-Options': 'DENY',
+    },
+  })
+}
+
+/**
+ * Send the browser to Sign in with Vercel. Nothing about an installation is shown until
+ * its callback has checked the user manages it: an install link works in any browser.
+ */
+export async function startVercelSignIn(
+  config: VercelConfig,
+  origin: string,
+  session: Pick<VercelSession, 'installationId' | 'mode' | 'next' | 'preselect'>,
+): Promise<Response> {
+  const pkce = newPkcePair()
+  const state = newState()
+  const sealed = await sealVercelSession({ ...session, verified: false, verifier: pkce.verifier, state })
+  return new Response(null, {
+    status: 302,
+    headers: {
+      Location: vercelSignInUrl(config, `${origin}${VERCEL_SIGN_IN_CALLBACK}`, pkce.challenge, state),
+      'Set-Cookie': vercelCookie(sealed, SIGN_IN_TTL_SECONDS),
+      'Cache-Control': 'no-store',
     },
   })
 }

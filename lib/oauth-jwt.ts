@@ -153,13 +153,16 @@ export const sealSignIn = (flow: SignInFlow) => seal('sign_in', flow)
 export const openSignIn = (token: string) => unseal<SignInFlow>('sign_in', token)
 
 /**
- * The Vercel installation this browser has proven it controls: by Vercel's one-time
- * install code, or by Sign in with Vercel on Configure (`verified`). Before that proof,
- * a Configure cookie holds only the Sign in with Vercel PKCE verifier and state.
+ * A Vercel installation on its way to the project picker. `verified` once Sign in with
+ * Vercel showed this browser's user manages it; before that the cookie also holds that
+ * sign-in's PKCE verifier and state. Install and Configure both pass through it.
  */
 export interface VercelSession {
   installationId: string
   verified: boolean
+  mode: 'install' | 'configure'
+  /** The Deploy button's new project, checked first on install. */
+  preselect?: string
   /** From installationTeam, once verified: shown on the picker and the approval page. */
   team?: string
   next: string | null

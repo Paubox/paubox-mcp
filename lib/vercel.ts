@@ -23,7 +23,7 @@ export interface VercelConfig {
 }
 
 /** Called at startup: a partial set, or one without Sign in with Paubox, would offer an install that can't finish. */
-export function checkVercelEnv(env: NodeJS.ProcessEnv = process.env): void {
+export function checkVercelEnv(env: Record<string, string | undefined> = process.env): void {
   const set = ENV_NAMES.filter((name) => env[name])
   if (!set.length) return
   if (set.length !== ENV_NAMES.length) throw new Error(`Set all of ${ENV_NAMES.join(', ')}, or none`)
@@ -280,21 +280,23 @@ export async function canManageInstallation(userToken: string, installationId: s
     teamPath(`/v1/integrations/configuration/${encodeURIComponent(installationId)}`, teamId),
     bearer(userToken),
   )
-  if (!installation.ok) {
-    await installation.body?.cancel()
-    return false
-  }
+  if (!(await allowedBy(installation, 'installation check'))) return false
   // Without a team there's no role to check, so the installation must really be a personal one.
   const found = (await installation.json().catch(() => null)) as { teamId?: unknown } | null
   if ((found?.teamId ?? null) !== teamId) return false
   if (!teamId) return true
   const team = await vercel(`/v2/teams/${encodeURIComponent(teamId)}`, bearer(userToken))
-  if (!team.ok) {
-    await team.body?.cancel()
-    return false
-  }
+  if (!(await allowedBy(team, 'team check'))) return false
   const body = (await team.json().catch(() => null)) as { membership?: { role?: unknown } } | null
   return MANAGING_ROLES.has(String(body?.membership?.role))
+}
+
+/** A refusal is an answer; an outage or rate limit throws, so the user sees "try again", not "not allowed". */
+async function allowedBy(res: Response, what: string): Promise<boolean> {
+  if (res.ok) return true
+  await res.body?.cancel()
+  if (res.status >= 500 || res.status === 429) throw new VercelError(what, res.status)
+  return false
 }
 
 /** Best effort: the token expires within the hour anyway. */
