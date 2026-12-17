@@ -52,6 +52,7 @@ let teamRole: string
 let pageSize: number
 let installTokenStatus: number
 let configurationTeam: string | null
+let envPostStatus: number | null
 let team: { name?: string; slug?: string } | null
 let envCreates: Array<{ projectId: string; query: string }>
 const revokedUserTokens: string[] = []
@@ -118,6 +119,7 @@ function vercelHandler(req: http.IncomingMessage, res: http.ServerResponse, raw:
     if (req.method === 'GET' && !envId) return json(200, { envs: list.map((e) => ({ id: e.id, key: e.key, configurationId: e.configurationId })) })
     if (req.method === 'POST' && !envId) {
       envCreates.push({ projectId, query: url.search })
+      if (envPostStatus) return json(envPostStatus, {})
       const body = JSON.parse(raw)
       if (list.some((e) => e.key === body.key)) return json(400, { error: { code: 'ENV_ALREADY_EXISTS' } })
       list.push({ id: `env_${++envSeq}`, key: body.key, value: body.value, configurationId: INSTALLATION })
@@ -138,6 +140,7 @@ const redeems: Array<Record<string, unknown>> = []
 const revokes: Array<{ body: Record<string, unknown>; awsAuth: boolean }> = []
 const revokedKeys: string[] = []
 let revokeStatus = 204
+let revokeKeyStatus = 204
 let redeemStatus: number | null = null
 
 function iamHandler(req: http.IncomingMessage, res: http.ServerResponse, raw: string) {
@@ -156,7 +159,7 @@ function iamHandler(req: http.IncomingMessage, res: http.ServerResponse, raw: st
   }
   if (req.method === 'DELETE' && req.url === '/v2/authorized_apps/current') {
     revokedKeys.push(String(req.headers.authorization).replace(/^Bearer /, ''))
-    return res.writeHead(204).end()
+    return res.writeHead(revokeKeyStatus).end()
   }
   res.writeHead(404).end('{}')
 }
@@ -214,6 +217,8 @@ beforeEach(() => {
   redeems.length = 0
   revokes.length = 0
   revokeStatus = 204
+  revokeKeyStatus = 204
+  envPostStatus = null
   redeemStatus = null
 })
 
@@ -278,9 +283,27 @@ describe('lib/vercel', () => {
       await expect(installationTeam(access)).resolves.toBe('acme')
     })
 
+    it('always keeps the whole slug, cutting a long name instead', async () => {
+      team = { name: `Acme Health (acme)${' '.repeat(10)}${'x'.repeat(200)}`, slug: 'evil-team' }
+      const label = await installationTeam(access)
+      expect(label).toMatch(/^Acme Health \(acme\) x+… \(evil-team\)$/)
+      expect(label.length).toBeLessThanOrEqual(120)
+    })
+
+    it('drops characters that could hide or reorder text', async () => {
+      team = { name: '\u202eAcme\u200b Health\n\u2028Inc', slug: 'acme' }
+      await expect(installationTeam(access)).resolves.toBe('Acme Health Inc (acme)')
+    })
+
+    it('shows only the slug when the name is nothing but invisible characters', async () => {
+      team = { name: '\u200b\u202e', slug: 'acme' }
+      await expect(installationTeam(access)).resolves.toBe('acme')
+    })
+
     it.each([
       ['Vercel fails', null],
       ['the team has no slug', { name: 'Acme Health' }],
+      ['the slug is not a slug', { name: 'Acme Health', slug: 'acme health' }],
     ])('throws when %s, rather than show no team', async (_, answer) => {
       team = answer
       await expect(installationTeam(access)).rejects.toThrow()
@@ -306,6 +329,16 @@ describe('lib/vercel', () => {
     expect(ours('prj_web')?.value).toBe('pk_new')
     expect(envs.get('prj_api')).toEqual([{ id: 'env_theirs', key: 'PAUBOX_API_KEY', value: 'pk_their_own' }])
     expect(envCreates.every((c) => !c.query.includes('upsert'))).toBe(true)
+  })
+
+  it.each([
+    [409, 'refused'],
+    [429, 'failed'],
+    [403, 'failed'],
+    [503, 'failed'],
+  ])('reads a %i from Vercel as %s', async (status, outcome) => {
+    envPostStatus = status
+    await expect(addApiKeyEnv(access, 'prj_web', 'pk_new')).resolves.toBe(outcome)
   })
 
   it("removes only this installation's key", async () => {
@@ -559,6 +592,28 @@ describe('POST /vercel/projects and /oauth/callback: install', () => {
 
     expect(done.text).toContain('No project got a key.')
     expect(revokedKeys).toEqual([`pk_vercel_${redeems[0].code}`])
+  })
+
+  it("keeps the key when Vercel didn't answer, since the write may have landed", async () => {
+    envPostStatus = 503
+    const { cookie } = await picker()
+    const done = await approve(await submit(cookie, 'project=prj_web'))
+
+    expect(done.text).toContain('No Projects Updated')
+    expect(done.text).toContain("Vercel didn&#39;t answer for web.")
+    expect(done.text).not.toContain('Some Projects Not Updated')
+    expect(revokedKeys).toHaveLength(0)
+  })
+
+  it('still answers when revoking the unused key fails', async () => {
+    revokeKeyStatus = 500
+    envs.set('prj_web', [{ id: 'env_theirs', key: 'PAUBOX_API_KEY', value: 'pk_their_own' }])
+    const { cookie } = await picker()
+    const done = await approve(await submit(cookie, 'project=prj_web'))
+
+    expect(done.status).toBe(200)
+    expect(done.text).toContain('No project got a key.')
+    expect(revokedKeys).toHaveLength(1)
   })
 
   it('mints no key when Vercel stops answering for the installation', async () => {

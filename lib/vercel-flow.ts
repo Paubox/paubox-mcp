@@ -152,7 +152,13 @@ export async function finishVercelSignIn(
     const apiKey = await redeemGrant(signIn, grant, flow.verifier, flow.installationId)
     const results = await Promise.all(flow.projectIds.map((id) => addApiKeyEnv(access, id, apiKey)))
     const added = results.filter((r) => r === 'added').length
-    if (!added) await revokeAuthorizedApp(apiKey)
+    // Only when Vercel refused every write: a timed-out write may have landed, and revoking would strand it.
+    if (results.every((r) => r === 'refused') && (await revokeAuthorizedApp(apiKey)) === 'failed') {
+      Sentry.captureMessage('paubox-mcp could not revoke an unused Vercel key', {
+        level: 'error',
+        tags: { vercel_installation: flow.installationId },
+      })
+    }
     if (results.includes('failed')) {
       Sentry.captureMessage('paubox-mcp Vercel env var write failed', { level: 'error', tags: { vercel_installation: flow.installationId } })
     }
@@ -167,7 +173,7 @@ export async function finishVercelSignIn(
       lines.push(`Vercel refused adding it to ${named('refused')}. A project that already has its own PAUBOX_API_KEY keeps it; remove that one in Vercel, then use Configure to try again.`)
     }
     if (results.includes('failed')) lines.push(`Vercel didn't answer for ${named('failed')}. Use Configure to try again.`)
-    return vercelDone(flow.next, 'Some Projects Not Updated', lines, false, headers)
+    return vercelDone(flow.next, added ? 'Some Projects Not Updated' : 'No Projects Updated', lines, false, headers)
   } catch (err) {
     Sentry.captureException(err)
     return vercelDone(flow.next, 'Could Not Connect Paubox', ['Paubox could not finish connecting. Try again from Vercel.'], false, headers)

@@ -145,6 +145,7 @@ export async function redeemGrant(
       'x-aws-auth': await stsAuthHeader(),
     },
     body: JSON.stringify({ code, code_verifier: codeVerifier, ...(externalRef ? { external_ref: externalRef } : {}) }),
+    redirect: 'error',
     signal: AbortSignal.timeout(REDEEM_TIMEOUT_MS),
   })
   if (!res.ok) {
@@ -173,6 +174,7 @@ export async function revokeVercelInstallation(config: SignInConfig, installatio
       'x-aws-auth': await stsAuthHeader(),
     },
     body: JSON.stringify({ client: 'vercel', external_ref: installationId }),
+    redirect: 'error',
     signal: AbortSignal.timeout(REDEEM_TIMEOUT_MS),
   })
   await res.body?.cancel()

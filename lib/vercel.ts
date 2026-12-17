@@ -120,12 +120,20 @@ export async function installationTeam(access: InstallationAccess): Promise<stri
         await vercel('/v2/user', bearer(access.token)),
         'user lookup',
       ).then(({ user }) => ({ name: user?.name, slug: user?.username }))
-  if (typeof slug !== 'string' || !slug) throw new Error('Vercel returned no team slug')
-  const label = typeof name === 'string' && name && name !== slug ? `${name} (${slug})` : slug
-  return label.slice(0, MAX_TEAM_LABEL)
+  if (typeof slug !== 'string' || !TEAM_SLUG.test(slug)) throw new Error('Vercel returned no usable team slug')
+  // The name is the team's own text, so it is cleaned, and it is cut rather than the slug.
+  const clean = typeof name === 'string' ? name.replace(FORMAT_CHARS, '').replace(BREAKS, ' ').trim() : ''
+  if (!clean || clean === slug) return slug
+  const room = MAX_TEAM_LABEL - ` (${slug})`.length
+  const shown = clean.length > room ? `${clean.slice(0, room - 1).replace(/[\uD800-\uDBFF]$/, '')}…` : clean
+  return `${shown} (${slug})`
 }
 
 const MAX_TEAM_LABEL = 120
+const TEAM_SLUG = /^[A-Za-z0-9._-]{1,64}$/
+// Zero-width and bidi controls are dropped; control characters and line breaks become one space.
+const FORMAT_CHARS = /\p{Cf}/gu
+const BREAKS = /[\s\p{Cc}\p{Zl}\p{Zp}]+/gu
 
 /** The projects the installation can reach, newest first. */
 export async function listProjects(access: InstallationAccess): Promise<Project[]> {
@@ -177,9 +185,10 @@ export async function projectsWithOurKey(
 }
 
 /**
- * `refused` is Vercel's 4xx, which includes a project that already has its own
- * PAUBOX_API_KEY: without `upsert` we never overwrite a key the team set.
- * `failed` is an outage or timeout.
+ * `refused` is Vercel turning the variable down (400/409), as for a project that already has
+ * its own PAUBOX_API_KEY: without `upsert` we never overwrite a key the team set.
+ * `failed` is anything that might go through on a retry, including a timeout that Vercel may
+ * have completed.
  */
 export async function addApiKeyEnv(
   access: InstallationAccess,
@@ -200,7 +209,7 @@ export async function addApiKeyEnv(
     })
     if (!res.ok) {
       await res.body?.cancel()
-      return res.status < 500 ? 'refused' : 'failed'
+      return res.status === 400 || res.status === 409 ? 'refused' : 'failed'
     }
     // A 201 can still list the variable under `failed`.
     const body = (await res.json().catch(() => null)) as { failed?: unknown[] } | null
