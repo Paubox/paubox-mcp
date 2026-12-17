@@ -91,7 +91,7 @@ Only an admin of the account can approve. Other users are told to ask an admin.
 
 Each approval creates an authorized app: an API key for that connection, with the scopes and domain you approved. Authorized apps are listed under [Settings › Authorized Apps](https://next.paubox.com/settings/authorized_apps), not on the API Keys page; **Revoke** there ends that connection's access. Reconnecting creates another one and doesn't replace the old one, so revoke the ones you no longer use.
 
-- **Tools follow the scopes you approved.** A connection lists exactly the tools its approved scopes cover: Email API lists the email, domain, receiving, paubox.toml and webhook tools (32 tools with the always-listed ones); Marketing lists the Email API marketing tools, including templates and suppressions, and the legacy marketing tools (81); Forms lists the forms management and webhook tools (18). A connection approved only for Email API gets no marketing tools: approve Marketing to use them. No combination lists more than 128 tools (122 at most), the cap some clients have. If Paubox can't say which scopes you approved when you connect, the connection starts with only the tools that need no key, and the rest appear at the next refresh, within an hour. Adding and deleting a sending domain need a full-access key, which sign-in never grants. `get_form`, `submit_form` and `submit_feedback` are always listed. A key set with the `x-paubox-api-key` header, or given to the stdio package, lists every tool.
+- **Tools follow the scopes you approved.** A connection lists exactly the tools its approved scopes cover: Email API lists the email, domain, receiving, paubox.toml and webhook tools and every marketing tool: the Email API marketing tools, including templates and suppressions, and the legacy marketing tools (110 tools with the always-listed ones); Marketing lists the same marketing tools (81); Forms lists the forms management and webhook tools (18). No combination lists more than 128 tools (122 at most), the cap some clients have. If Paubox can't say which scopes you approved when you connect, the connection starts with only the tools that need no key, and the rest appear at the next refresh, within an hour. Adding and deleting a sending domain need a full-access key, which sign-in never grants. `get_form`, `submit_form` and `submit_feedback` are always listed. A key set with the `x-paubox-api-key` header, or given to the stdio package, lists every tool.
 - **Disconnecting can revoke the key.** If your client revokes its token when it disconnects (at `/oauth/revoke`, advertised as `revocation_endpoint`), the server asks Paubox to revoke that connection and delete its key.
 - **A deleted key ends the connection.** Access tokens last an hour, and each refresh checks the key with Paubox; once it's deleted, the client is asked to sign in again. If Paubox can't be reached, the refresh still succeeds with the scopes the connection already had, and the check runs at the next one.
 
@@ -291,12 +291,8 @@ List the active forms for customer 1234, then show me the submissions for the in
 Contacts, segments, topics, events, broadcasts, automations, imports, exports,
 templates, suppressions, settings and the audit log, on the Paubox Email API at
 `https://api.paubox.com/v1/email`. They use the same API key as the email
-tools. The API accepts a key with the `email_api` or `marketing` scope, but a
-signed-in connection lists these 63 tools only when the `marketing` scope was
-approved, so an existing Email API connection gains nothing it wasn't approved
-for. That includes the template and suppression tools: they are Email API
-resources, but they can delete templates or stop all mail to an address, so
-they come with the Marketing approval.
+tools. A signed-in connection lists these 63 tools for a key with the
+`email_api` or `marketing` scope, the same keys the API accepts.
 
 Conventions:
 

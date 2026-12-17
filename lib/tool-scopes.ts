@@ -1,7 +1,6 @@
 // ADR-054 §6: a signed-in connection lists only the tools its key's scopes can
 // use. Each tool needs any one of its scopes; an empty list needs none.
 const SCOPE_GROUPS: Array<[scopes: readonly string[], tools: readonly string[]]> = [
-  // Strictly by approved scope, though pb_email_api and paubox_marketing accept either key.
   [['email_api'], [
     'validate_credentials', 'send_secure_email', 'check_email_status', 'schedule_email',
     'get_scheduled_email', 'reschedule_email', 'cancel_scheduled_email',
@@ -12,7 +11,8 @@ const SCOPE_GROUPS: Array<[scopes: readonly string[], tools: readonly string[]]>
     'get_received_email', 'get_received_email_attachment',
     'pull_project_config', 'plan_project_config', 'apply_project_config',
   ]],
-  [['marketing'], [
+  // Marketing is part of the Email API: either key lists every Marketing tool, legacy included.
+  [['email_api', 'marketing'], [
     'list_contacts', 'get_contact', 'create_contact', 'update_contact', 'delete_contact',
     'restore_contact', 'update_contact_segments', 'update_contact_topics',
     'list_contact_properties', 'manage_contact_property', 'list_contact_imports',
@@ -30,7 +30,7 @@ const SCOPE_GROUPS: Array<[scopes: readonly string[], tools: readonly string[]]>
     'render_template', 'list_template_versions', 'list_template_folders', 'manage_template_folder',
     'list_suppressions', 'add_suppressions', 'remove_suppressions',
   ]],
-  [['marketing'], [
+  [['email_api', 'marketing'], [
     'validate_marketing_access', 'list_subscribers', 'get_subscriber', 'create_subscriber',
     'update_subscriber', 'get_subscribed_count', 'list_marketing_lists', 'list_subscription_lists',
     'create_subscription_list', 'list_dynamic_lists', 'list_subscriber_custom_fields',
