@@ -64,6 +64,8 @@ type RequestCredentials = {
   apiKey?: string
   // The key's scopes from IAM, for an OAuth token issued since scopes were recorded.
   scopes?: string[]
+  // The MCP client an OAuth token was issued to, e.g. chatgpt.
+  client?: string
 }
 
 const credentialsStorage = new AsyncLocalStorage<RequestCredentials>()
@@ -76,6 +78,7 @@ function resolveCredentials() {
   return {
     apiKey: stored?.apiKey || '',
     scopes: stored?.scopes,
+    client: stored?.client,
   }
 }
 
@@ -144,8 +147,9 @@ const mcpHandler = createMcpHandler(
   (server: any) => {
     // Every tool call runs in its own tool context: the tool name goes out as
     // X-Paubox-Client-Command, a failed Paubox request's id is appended to
-    // the tool's error text, and 5xx / no-response failures go to Sentry.
+    // the tool's error text (not for ChatGPT), and 5xx / no-response failures go to Sentry.
     instrumentToolRegistration(server, {
+      omitRequestId: resolveCredentials().client === 'chatgpt',
       onFailure: (failure) => reportToolFailure(Sentry, failure),
       around: (tool, run) =>
         Sentry.withScope((scope) => {
@@ -2058,7 +2062,7 @@ async function extractCredentials(req: Request): Promise<ExtractedCredentials> {
   if (bearerMatch) {
     try {
       const payload = await verifyAccessToken(bearerMatch[1])
-      return { kind: 'ok', creds: { apiKey: payload.apiKey, scopes: payload.scopes } }
+      return { kind: 'ok', creds: { apiKey: payload.apiKey, scopes: payload.scopes, client: payload.client } }
     } catch {
       // A Bearer token WAS presented but failed verification (expired,
       // tampered, wrong signing key). RFC 6750 §3.1 calls for 401 with

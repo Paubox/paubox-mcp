@@ -247,6 +247,40 @@ describe('runTool', () => {
     expect(failures[0]).toMatchObject({ tool: 'list_forms', error: boom, call: { status: 500 } })
   })
 
+  it('leaves the request id out of the result with omitRequestId, but still reports the failure', async () => {
+    const ids = stubStatuses(401)
+    const failures: ToolFailure[] = []
+    const result = errorResult('Failed to send email: invalid key')
+    const out = await runTool(
+      'send_secure_email',
+      async () => {
+        await pauboxFetch('stdio', 'https://api.paubox.com/v1/email/messages', { method: 'POST' })
+        return result
+      },
+      { onFailure: (f) => failures.push(f), omitRequestId: true }
+    )
+    expect(out).toBe(result)
+    expect(failures).toEqual([
+      { tool: 'send_secure_email', call: expect.objectContaining({ requestId: ids[0], status: 401 }) },
+    ])
+  })
+
+  it('leaves the request id out of a thrown error with omitRequestId, but still reports it', async () => {
+    stubStatuses(500)
+    const failures: ToolFailure[] = []
+    const boom = new Error('upstream exploded')
+    const out = await runTool(
+      'list_forms',
+      async () => {
+        await pauboxFetch('stdio', 'https://api.paubox.com/v1/forms/api/forms')
+        throw boom
+      },
+      { onFailure: (f) => failures.push(f), omitRequestId: true }
+    )
+    expect(out).toEqual({ content: [{ type: 'text', text: 'upstream exploded' }], isError: true })
+    expect(failures[0]).toMatchObject({ tool: 'list_forms', error: boom, call: { status: 500 } })
+  })
+
   it('isolates the context of concurrent tool calls', async () => {
     const commands: string[] = []
     global.fetch = (async (_input: string | URL, init?: RequestInit) => {

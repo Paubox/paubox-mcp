@@ -8,6 +8,27 @@ import { beginPauboxCall } from './client-identity'
 
 export type SignInClient = 'claude' | 'chatgpt' | 'cursor' | 'perplexity' | 'local'
 
+// Exact matches, plus one pattern pinned to chatgpt.com: /register accepts any client,
+// so an open pattern here would let anyone point a real Paubox consent flow at their own callback.
+// The client named on the approval page comes from here, never from /register.
+const ALLOWED_REDIRECT_URIS = new Map<string, SignInClient>([
+  ['https://claude.ai/api/mcp/auth_callback', 'claude'],
+  // Claude Code in the Claude desktop app.
+  ['claude://claude.ai/mcp-auth-callback/sdk', 'claude'],
+  // ChatGPT's fixed callback; the OpenAI plugin portal sends the per-connector one below.
+  ['https://chatgpt.com/connector_platform_oauth_redirect', 'chatgpt'],
+  ['https://www.cursor.com/agents/mcp/oauth/callback', 'cursor'],
+  ['https://www.perplexity.ai/rest/connections/oauth_callback', 'perplexity'],
+  ['https://enterprise.perplexity.ai/rest/connections/oauth_callback', 'perplexity'],
+])
+
+// Matched on the raw string, so a port, user info, query, dot segment or percent-encoding never passes.
+const CHATGPT_CONNECTOR_REDIRECT = /^https:\/\/chatgpt\.com\/connector\/oauth\/[A-Za-z0-9_-]{1,64}$/
+
+export function allowlistedClient(uri: string): SignInClient | undefined {
+  return ALLOWED_REDIRECT_URIS.get(uri) ?? (CHATGPT_CONNECTOR_REDIRECT.test(uri) ? 'chatgpt' : undefined)
+}
+
 export interface SignInConfig {
   approvalUrl: string
   iamUrl: string

@@ -178,6 +178,8 @@ export interface InstrumentOptions {
   onFailure?: (failure: ToolFailure) => void
   /** Wraps each tool invocation, e.g. in a Sentry scope. Must call run(). */
   around?: <T>(tool: string, run: () => Promise<T>) => Promise<T>
+  /** Keep the request id out of the result text: OpenAI's app review bars request IDs in tool responses. */
+  omitRequestId?: boolean
 }
 
 function appendNote(result: ToolResult, note: string): ToolResult {
@@ -215,7 +217,7 @@ export async function runTool(
         const message = error instanceof Error ? error.message : String(error)
         return {
           content: [
-            { type: "text", text: message + (call ? requestIdNote(call.requestId) : "") },
+            { type: "text", text: message + (call && !options.omitRequestId ? requestIdNote(call.requestId) : "") },
           ],
           isError: true,
         }
@@ -223,7 +225,7 @@ export async function runTool(
       const call = failedCallOf(ctx)
       if (!call) return result
       options.onFailure?.({ tool, call })
-      if (typeof result !== "object" || result === null) return result
+      if (options.omitRequestId || typeof result !== "object" || result === null) return result
       return appendNote(result as ToolResult, requestIdNote(call.requestId))
     })
   return options.around ? options.around(tool, run) : run()

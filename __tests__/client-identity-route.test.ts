@@ -8,6 +8,8 @@
 // certificate to the default CA store and restores the store afterwards.
 // jest.setup.js points HTTPS_PROXY at a dead port for the other suites.
 
+process.env.JWT_SECRET = 'test-jwt-secret-for-client-identity-route-32'
+
 import { execFileSync } from 'child_process'
 import { mkdtempSync, readFileSync, rmSync } from 'fs'
 import http from 'http'
@@ -16,6 +18,7 @@ import { tmpdir } from 'os'
 import { join } from 'path'
 import tls from 'tls'
 import request from 'supertest'
+import { signAccessToken } from '../lib/oauth-jwt'
 import { createTestServer, closeTestServer, TestServer, TEST_AUTH_HEADERS } from './test-helpers'
 
 type Seen = { url: string; headers: http.IncomingHttpHeaders }
@@ -92,12 +95,12 @@ beforeEach(() => {
   seen = []
 })
 
-async function callTool(name: string, args: Record<string, unknown>) {
+async function callTool(name: string, args: Record<string, unknown>, auth: Record<string, string> = TEST_AUTH_HEADERS) {
   const response = await request(testServer.baseUrl)
     .post('/mcp')
     .set('Content-Type', 'application/json')
     .set('Accept', 'application/json, text/event-stream')
-    .set(TEST_AUTH_HEADERS)
+    .set(auth)
     .send({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name, arguments: args } })
   expect(response.status).toBe(200)
   const data = response.text.match(/data: (.+)/)
@@ -158,6 +161,27 @@ describe('hosted server client identification (ADR-050)', () => {
     const text = result.content.map((c) => c.text).join('\n')
     expect(text).toMatch(/❌/)
     expect(text).toContain(`Paubox request ID: ${headers['x-request-id']}`)
+  }, 30000)
+
+  it.each([
+    ['chatgpt', false],
+    ['claude', true],
+  ])('on a connection issued to %s, shows the request id in error text: %s', async (client: string, shown: boolean) => {
+    respondStatus = 503
+    const token = await signAccessToken({ apiKey: TEST_AUTH_HEADERS['x-paubox-api-key'], client })
+    const result = await callTool(
+      'send_secure_email',
+      { from: 'sender@example.com', to: ['recipient@example.com'], subject: 'subject', message: 'body' },
+      { Authorization: `Bearer ${token}` },
+    )
+
+    const sends = seen.filter((s) => s.url.includes('/v1/email/messages'))
+    expect(sends).toHaveLength(1)
+    // The header still reaches Paubox, so support can find the request in Graylog.
+    expect(sends[0].headers['x-request-id']).toMatch(REQUEST_ID)
+    const text = result.content.map((c) => c.text).join('\n')
+    expect(text).toMatch(/❌/)
+    expect(text.includes('Paubox request ID')).toBe(shown)
   }, 30000)
 
   it('sends a different request id per request and the right command per tool', async () => {

@@ -16,6 +16,8 @@ export interface AccessTokenPayload {
   apiKey: string
   /** The key's scopes from IAM when the token was issued; absent when unknown. */
   scopes?: string[]
+  /** The MCP client its callback maps to (claude, chatgpt, ...); absent for a localhost callback or an older token. */
+  client?: string
 }
 
 export const ACCESS_TOKEN_TTL_SECONDS = 60 * 60 // 1 hour
@@ -162,8 +164,8 @@ export function markAuthCodeConsumed(jti: string, ttlSeconds = CONSUMED_CODE_TTL
 // Settings, or through /oauth/revoke) ends the connection, because every
 // refresh asks IAM about the key.
 // `scopes` carries the key's last known scopes to the next refresh, which keeps them when IAM can't answer.
-export async function issueRefreshToken(apiKey: string, scopes?: string[]): Promise<string> {
-  return new EncryptJWT({ apiKey, scopes, type: 'refresh_token' } as Record<string, unknown>)
+export async function issueRefreshToken(apiKey: string, scopes?: string[], client?: string): Promise<string> {
+  return new EncryptJWT({ apiKey, scopes, client, type: 'refresh_token' } as Record<string, unknown>)
     .setProtectedHeader({ alg: 'dir', enc: 'A256GCM' })
     .setJti(randomUUID())
     .setIssuedAt()
@@ -171,7 +173,9 @@ export async function issueRefreshToken(apiKey: string, scopes?: string[]): Prom
     .encrypt(getEncryptionKey())
 }
 
-export async function consumeRefreshToken(token: string): Promise<{ apiKey: string; scopes?: string[] } | null> {
+export async function consumeRefreshToken(
+  token: string,
+): Promise<{ apiKey: string; scopes?: string[]; client?: string } | null> {
   try {
     const { payload } = await jwtDecrypt(token, getEncryptionKey(), {
       keyManagementAlgorithms: ['dir'],
@@ -182,7 +186,8 @@ export async function consumeRefreshToken(token: string): Promise<{ apiKey: stri
     // validated and read so they keep working.
     if (typeof payload.apiKey !== 'string') return null
     const scopes = Array.isArray(payload.scopes) ? payload.scopes.filter((s): s is string => typeof s === 'string') : undefined
-    return { apiKey: payload.apiKey, scopes }
+    const client = typeof payload.client === 'string' ? payload.client : undefined
+    return { apiKey: payload.apiKey, scopes, client }
   } catch {
     return null
   }
