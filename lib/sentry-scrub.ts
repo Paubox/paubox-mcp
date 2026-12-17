@@ -52,13 +52,10 @@ function scrubAll<T>(value: T): T {
   return scrub(value, new Map()) as T
 }
 
-// An outgoing request records the URL it called, in its span and in an `http`
-// breadcrumb that rides on every later event of the same request, and Paubox API
-// paths and query strings carry tool arguments: contact and suppression emails,
-// search text. Both keep only the scheme and host of each URL they record.
+// Outgoing URLs carry tool arguments: keep scheme and host only.
 const URL_PART_KEYS = new Set(['url.path', 'url.query', 'url.fragment', 'http.target', 'http.query', 'http.fragment'])
 // The path, query or fragment after an absolute URL's host, or a relative path.
-const URL_PATH_PATTERN = /(^|\s|[a-z][a-z\d+.-]*:\/\/[^/?#\s]*)[/?#]\S*/gi
+const URL_PATH_PATTERN = /(^|\s|(?<![a-z\d+.-])[\d+.-]*[a-z][a-z\d+.-]*:\/\/[^/?#\s]*)[/?#]\S*/gi
 
 type SpanFields = { op?: string; data?: Record<string, unknown> }
 

@@ -93,7 +93,7 @@ describe('scrubEvent: transactions and contexts', () => {
 })
 
 describe('outgoing requests: only the scheme and host of the URL', () => {
-  // Tool arguments in an Email API marketing URL: a contact's email in the path, search text in the query.
+  // A contact's email in the path, search text in the query.
   const CONTACT = 'patient.zero%40example.org'
   const SEARCH = 'search=Zero%20Patient'
   const PATH = `/v1/email/contacts/${CONTACT}`
@@ -168,6 +168,18 @@ describe('outgoing requests: only the scheme and host of the URL', () => {
       data: { status_code: 200, url: 'https://api.paubox.com', 'http.method': 'GET' },
     })
     expect(breadcrumb.data?.url).toBe(CONTACT_URL)
+  })
+
+  it('stays linear on a long run of scheme characters (ReDoS)', () => {
+    const letters = 'a'.repeat(50_000)
+    const started = Date.now()
+    const event = scrubEvent<Event>({
+      type: 'transaction',
+      spans: [span({ op: 'http.client', description: `GET ${letters}`, data: { url: `1${letters}://h/x?q=${letters}` } })],
+    })
+    expect(Date.now() - started).toBeLessThan(1000)
+    expect(event.spans?.[0].description).toBe(`GET ${letters}`)
+    expect(event.spans?.[0].data).toEqual({ url: `1${letters}://h` })
   })
 
   it('leaves the incoming request and the spans that are not outgoing requests as they were', () => {
