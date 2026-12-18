@@ -21,10 +21,14 @@
         { "name": "NODE_ENV", "value": "production" },
         { "name": "PAUBOX_API_BASE_URL", "value": "https://api.stg.pauboxlab.com/emailapi" },
         { "name": "PAUBOX_SIGN_IN_APPROVAL_URL", "value": "https://next.stg.pauboxlab.com/mcp/approval" },
-        { "name": "PAUBOX_IAM_URL", "value": "https://pb-iam.stg.pauboxlab.com" }
+        { "name": "PAUBOX_IAM_URL", "value": "https://pb-iam.stg.pauboxlab.com" },
+        { "name": "VERCEL_CLIENT_ID", "value": "oac_1v0CsfP6r9kzNQJgosf8nBGM" },
+        { "name": "VERCEL_APP_CLIENT_ID", "value": "cl_5OAxtd3xu8R3rQS15C8fR5zvEikgpmRO" }
       ],
       "secrets": [
-        { "name": "JWT_SECRET", "valueFrom": "arn:aws:ssm:us-west-2:195071949090:parameter/staging/pb-mcp/JWT_SECRET" }
+        { "name": "JWT_SECRET", "valueFrom": "arn:aws:ssm:us-west-2:195071949090:parameter/staging/pb-mcp/JWT_SECRET" },
+        { "name": "VERCEL_CLIENT_SECRET", "valueFrom": "arn:aws:ssm:us-west-2:195071949090:parameter/staging/pb-mcp/VERCEL_CLIENT_SECRET" },
+        { "name": "VERCEL_APP_CLIENT_SECRET", "valueFrom": "arn:aws:ssm:us-west-2:195071949090:parameter/staging/pb-mcp/VERCEL_APP_CLIENT_SECRET" }
       ],
       "logConfiguration": {
         "logDriver": "awslogs",
