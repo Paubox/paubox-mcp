@@ -131,8 +131,10 @@ export async function installationTeam(access: InstallationAccess): Promise<stri
 
 const MAX_TEAM_LABEL = 120
 const TEAM_SLUG = /^[A-Za-z0-9._-]{1,64}$/
-// Zero-width and bidi controls are dropped; control characters and line breaks become one space.
-const FORMAT_CHARS = /\p{Cf}/gu
+// Zero-width and bidi controls are dropped, and so are unassigned code points: a browser with
+// newer Unicode data than this server may class one as Cf, which the approval page refuses.
+// Control characters and line breaks become one space.
+const FORMAT_CHARS = /[\p{Cf}\p{Cn}]/gu
 const BREAKS = /[\s\p{Cc}\p{Zl}\p{Zp}]+/gu
 
 /** The projects the installation can reach, newest first. */

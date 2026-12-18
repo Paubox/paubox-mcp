@@ -298,6 +298,11 @@ describe('lib/vercel', () => {
       await expect(installationTeam(access)).resolves.toBe('Acme Health Inc (acme)')
     })
 
+    it('drops unassigned code points, which a newer browser may class as invisible', async () => {
+      team = { name: 'Acme\uffff Health\u0378', slug: 'acme' }
+      await expect(installationTeam(access)).resolves.toBe('Acme Health (acme)')
+    })
+
     it('shows only the slug when the name is nothing but invisible characters', async () => {
       team = { name: '\u200b\u202e', slug: 'acme' }
       await expect(installationTeam(access)).resolves.toBe('acme')
