@@ -181,7 +181,7 @@ Sends a secure email using your Paubox API key.
 - `cc`: CC recipients (array, optional)
 - `bcc`: BCC recipients (array, optional)
 - `forceSecureNotification`: Force secure notification (boolean, optional)
-- `attachments`: File attachments (array, optional). Each item is `{ fileName, contentType, content }` where `content` is the base64-encoded file. 25 MB total limit across all attachments.
+- `attachments`: File attachments (array, optional). Each item is either inline — `{ fileName, contentType, content }` with `content` base64-encoded — or a download — `{ url }` (https, public hosts only; the server fetches the file, and `fileName` / `contentType` default to the URL's last segment and the response Content-Type). Use `url` for anything larger than a few KB. 25 MB total limit across all attachments.
 - `idempotencyKey`: Makes the send safe to retry (string, optional; 1-255 printable ASCII characters, no spaces). Sent as the `Idempotency-Key` header. Calling again with the same key returns the original Source Tracking ID instead of sending a second email, so an agent that retries after a timeout can't double-send. Use a key derived from the task, such as `<workflowId>-<contactId>-<step>`; the same key with different content is rejected.
 - `externalId`: The recipient's record ID in your own system, such as a CRM contact ID (string, optional; up to 255 characters). Returned by `check_email_status`. Must not contain PHI.
 
