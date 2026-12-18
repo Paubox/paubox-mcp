@@ -4,7 +4,7 @@ import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js"
 import { z } from "zod"
 import { validateFormId } from "./validate-form-id.js"
 import { applyFormBuilderDefaults, FORM_JSON_DESCRIPTION } from "./form-json.js"
-import { normalizeAttachments, chooseHtmlBody, type EmailAttachment } from "./email-body.js"
+import { resolveAttachments, chooseHtmlBody, type EmailAttachment, type EmailAttachmentInput } from "./email-body.js"
 import { CLIENT_VERSION, instrumentToolRegistration, pauboxFetch } from "./client-identity.js"
 import { registerAnnotatedTools } from "./tool-annotations.js"
 import {
@@ -265,13 +265,14 @@ server.tool(
     attachments: z
       .array(
         z.object({
-          fileName: z.string().describe("Filename shown to the recipient, e.g. report.pdf"),
-          contentType: z.string().describe("MIME type, e.g. application/pdf"),
-          content: z.string().describe("Base64-encoded file content"),
+          fileName: z.string().optional().describe("Filename shown to the recipient, e.g. report.pdf. Defaults to the URL's last path segment for url attachments."),
+          contentType: z.string().optional().describe("MIME type, e.g. application/pdf. Defaults to the response Content-Type for url attachments."),
+          content: z.string().optional().describe("Base64-encoded file content. Provide exactly one of content or url."),
+          url: z.string().optional().describe("https URL the server downloads the file from (public hosts only). Provide exactly one of content or url. Use this for anything larger than a few KB."),
         })
       )
       .optional()
-      .describe("Optional file attachments (base64-encoded; 25 MB total limit)"),
+      .describe("Optional file attachments: inline base64 content, or an https url the server downloads; 25 MB total limit"),
     idempotencyKey: z.string().min(1).max(255).regex(/^[\x21-\x7e]+$/, "Must be printable ASCII with no spaces").optional().describe("Optional key that makes this send safe to retry. Derive it from the task, e.g. \"results-<recordId>\" or \"<workflowId>-<contactId>-<step>\", and pass the same key if you retry this call after an error or timeout: Paubox then returns the original Source Tracking ID instead of sending a second email. Use a new key for each new message; reusing a key with different content is rejected. 1-255 printable ASCII characters, no spaces."),
     externalId: z.string().min(1).max(255).optional().describe("Optional ID of the recipient's record in your own system, e.g. a CRM contact ID such as \"ghl:contact:551\". Returned by check_email_status. Must not contain PHI: no names, MRNs or dates of birth."),
   },
@@ -296,7 +297,7 @@ server.tool(
     cc?: string[]
     bcc?: string[]
     forceSecureNotification?: boolean
-    attachments?: EmailAttachment[]
+    attachments?: EmailAttachmentInput[]
     idempotencyKey?: string
     externalId?: string
   }) => {
@@ -311,7 +312,7 @@ server.tool(
         subject,
         textContent: message.trim(),
         htmlContent: chooseHtmlBody(message, html),
-        attachments: normalizeAttachments(attachments),
+        attachments: await resolveAttachments(attachments),
         forceSecureNotification,
         idempotencyKey: key,
         externalId: external,
@@ -387,13 +388,14 @@ server.tool(
     attachments: z
       .array(
         z.object({
-          fileName: z.string().describe("Filename shown to the recipient, e.g. report.pdf"),
-          contentType: z.string().describe("MIME type, e.g. application/pdf"),
-          content: z.string().describe("Base64-encoded file content"),
+          fileName: z.string().optional().describe("Filename shown to the recipient, e.g. report.pdf. Defaults to the URL's last path segment for url attachments."),
+          contentType: z.string().optional().describe("MIME type, e.g. application/pdf. Defaults to the response Content-Type for url attachments."),
+          content: z.string().optional().describe("Base64-encoded file content. Provide exactly one of content or url."),
+          url: z.string().optional().describe("https URL the server downloads the file from (public hosts only). Provide exactly one of content or url. Use this for anything larger than a few KB."),
         })
       )
       .optional()
-      .describe("Optional file attachments (base64-encoded; 25 MB total limit)"),
+      .describe("Optional file attachments: inline base64 content, or an https url the server downloads; 25 MB total limit"),
   },
   async ({
     from,
@@ -416,7 +418,7 @@ server.tool(
     cc?: string[]
     bcc?: string[]
     forceSecureNotification?: boolean
-    attachments?: EmailAttachment[]
+    attachments?: EmailAttachmentInput[]
   }) => {
     try {
       const response = await scheduleMessage({
@@ -427,7 +429,7 @@ server.tool(
         subject,
         textContent: message.trim(),
         htmlContent: chooseHtmlBody(message, html),
-        attachments: normalizeAttachments(attachments),
+        attachments: await resolveAttachments(attachments),
         forceSecureNotification,
         scheduledAt,
       })

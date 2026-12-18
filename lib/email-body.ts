@@ -6,6 +6,7 @@
 // `tsconfig.stdio.json` scopes stdio to `src/` and forbids importing from
 // `lib/`. Keep the two in sync.
 
+// What the Email API receives: every attachment is inline base64.
 export interface EmailAttachment {
   /** Filename shown to the recipient, e.g. "report.pdf". */
   fileName: string
@@ -13,6 +14,21 @@ export interface EmailAttachment {
   contentType: string
   /** Base64-encoded file bytes. */
   content: string
+}
+
+// What the MCP tools accept: inline base64 OR an https URL the server fetches.
+// URL attachments exist because an LLM client cannot carry more than a few KB
+// of base64 through a tool call; anything real (a PDF report) has to be pulled
+// server-side.
+export interface EmailAttachmentInput {
+  /** Required for inline content; for a URL it defaults to the URL's last path segment. */
+  fileName?: string
+  /** Required for inline content; for a URL it defaults to the response Content-Type. */
+  contentType?: string
+  /** Base64-encoded file bytes. Exactly one of content / url must be set. */
+  content?: string
+  /** https URL to download the file from. Exactly one of content / url must be set. */
+  url?: string
 }
 
 // The Email API accepts the whole message as one JSON document, so the cap
@@ -29,39 +45,241 @@ function decodedLength(base64: string): number {
   return Math.floor((base64.length * 3) / 4) - padding
 }
 
-// Validates and normalizes attachments. Throws a caller-facing Error on the
-// first problem so the tool can surface it verbatim.
+function validateFileName(raw: string | undefined, label: string): string {
+  const fileName = (raw ?? '').trim()
+  if (fileName.length === 0) throw new Error(`${label}.fileName is required.`)
+  if (/[/\\]/.test(fileName)) {
+    throw new Error(`${label}.fileName must be a bare filename, not a path.`)
+  }
+  return fileName
+}
+
+function validateContentType(raw: string | undefined, label: string): string {
+  const contentType = (raw ?? '').trim()
+  if (!MIME_REGEX.test(contentType)) {
+    throw new Error(`${label}.contentType must be a MIME type such as application/pdf.`)
+  }
+  return contentType
+}
+
+function tooLarge(): Error {
+  return new Error(
+    `Attachments exceed the ${Math.round(MAX_ATTACHMENT_BYTES / (1024 * 1024))} MB total limit.`,
+  )
+}
+
+// Validates and normalizes INLINE attachments (content given as base64).
+// Rejects url-form attachments; use resolveAttachments() when those may be
+// present. Throws a caller-facing Error on the first problem so the tool can
+// surface it verbatim.
 export function normalizeAttachments(
-  attachments: EmailAttachment[] | undefined,
+  attachments: EmailAttachmentInput[] | undefined,
 ): EmailAttachment[] {
   if (!attachments || attachments.length === 0) return []
   let total = 0
   return attachments.map((raw, index) => {
     const label = `attachments[${index}]`
-    const fileName = (raw.fileName ?? '').trim()
-    const contentType = (raw.contentType ?? '').trim()
+    if (raw.url !== undefined && raw.url !== '') {
+      throw new Error(`${label}.url is only supported via resolveAttachments().`)
+    }
+    const fileName = validateFileName(raw.fileName, label)
+    const contentType = validateContentType(raw.contentType, label)
     // Strip whitespace/newlines that base64 encoders commonly insert.
     const content = (raw.content ?? '').replace(/\s+/g, '')
 
-    if (fileName.length === 0) throw new Error(`${label}.fileName is required.`)
-    if (/[/\\]/.test(fileName)) {
-      throw new Error(`${label}.fileName must be a bare filename, not a path.`)
-    }
-    if (!MIME_REGEX.test(contentType)) {
-      throw new Error(`${label}.contentType must be a MIME type such as application/pdf.`)
-    }
     if (content.length === 0) throw new Error(`${label}.content is required.`)
     if (content.length % 4 !== 0 || !BASE64_REGEX.test(content)) {
       throw new Error(`${label}.content must be base64-encoded.`)
     }
     total += decodedLength(content)
-    if (total > MAX_ATTACHMENT_BYTES) {
-      throw new Error(
-        `Attachments exceed the ${Math.round(MAX_ATTACHMENT_BYTES / (1024 * 1024))} MB total limit.`,
-      )
-    }
+    if (total > MAX_ATTACHMENT_BYTES) throw tooLarge()
     return { fileName, contentType, content }
   })
+}
+
+// ---------------------------------------------------------------------------
+// URL attachments
+// ---------------------------------------------------------------------------
+
+export const ATTACHMENT_FETCH_TIMEOUT_MS = 20000
+export const ATTACHMENT_MAX_REDIRECTS = 3
+
+// Injected so tests (and callers with their own policies) can swap them out.
+export interface AttachmentFetchDeps {
+  fetch?: typeof fetch
+  /** Resolve a hostname to its IP addresses; defaults to dns.lookup(all). */
+  lookup?: (hostname: string) => Promise<string[]>
+}
+
+// Private, loopback, link-local, CGNAT and metadata ranges. The server runs
+// inside the VPC, so a caller-supplied URL must never reach anything that is
+// not a public host (classic SSRF).
+function isPrivateIPv4(ip: string): boolean {
+  const parts = ip.split('.').map(Number)
+  if (parts.length !== 4 || parts.some((n) => Number.isNaN(n))) return true
+  const [a, b] = parts
+  return (
+    a === 0 || a === 10 || a === 127 ||
+    (a === 169 && b === 254) ||
+    (a === 172 && b >= 16 && b <= 31) ||
+    (a === 192 && b === 168) ||
+    (a === 100 && b >= 64 && b <= 127) ||
+    a >= 224
+  )
+}
+
+function isPrivateIPv6(ip: string): boolean {
+  const lower = ip.toLowerCase()
+  if (lower === '::' || lower === '::1') return true
+  if (/^fe[89ab]/.test(lower)) return true
+  if (/^f[cd]/.test(lower)) return true
+  const mapped = lower.match(/^::ffff:(\d+\.\d+\.\d+\.\d+)$/)
+  if (mapped) return isPrivateIPv4(mapped[1])
+  return false
+}
+
+export function isPrivateAddress(ip: string): boolean {
+  return ip.includes(':') ? isPrivateIPv6(ip) : isPrivateIPv4(ip)
+}
+
+async function defaultLookup(hostname: string): Promise<string[]> {
+  const dns = await import('node:dns/promises')
+  const records = await dns.lookup(hostname, { all: true })
+  return records.map((r) => r.address)
+}
+
+// Validates that a URL is https and resolves only to public addresses.
+async function assertFetchableUrl(
+  raw: string,
+  label: string,
+  lookup: (h: string) => Promise<string[]>,
+): Promise<URL> {
+  let url: URL
+  try {
+    url = new URL(raw)
+  } catch {
+    throw new Error(`${label}.url is not a valid URL.`)
+  }
+  if (url.protocol !== 'https:') throw new Error(`${label}.url must use https.`)
+  if (url.username || url.password) throw new Error(`${label}.url must not contain credentials.`)
+  const host = url.hostname.replace(/^\[|\]$/g, '')
+  if (host === 'localhost' || host.endsWith('.localhost') || host.endsWith('.internal')) {
+    throw new Error(`${label}.url must point to a public host.`)
+  }
+  let addresses: string[]
+  try {
+    addresses = await lookup(host)
+  } catch {
+    throw new Error(`${label}.url host could not be resolved.`)
+  }
+  if (addresses.length === 0 || addresses.some(isPrivateAddress)) {
+    throw new Error(`${label}.url must point to a public host.`)
+  }
+  return url
+}
+
+function fileNameFromUrl(url: URL): string {
+  const last = decodeURIComponent(url.pathname.split('/').filter(Boolean).pop() ?? '')
+  return last.length > 0 && !/[/\\]/.test(last) ? last : ''
+}
+
+// Downloads one url-form attachment and returns it inline. Follows up to
+// ATTACHMENT_MAX_REDIRECTS redirects, re-validating each hop, enforces a
+// timeout and the byte budget passed in, and uses the response Content-Type
+// when the caller did not supply one.
+async function fetchAttachment(
+  raw: EmailAttachmentInput,
+  label: string,
+  budget: number,
+  deps: Required<AttachmentFetchDeps>,
+): Promise<EmailAttachment> {
+  let url = await assertFetchableUrl(raw.url ?? '', label, deps.lookup)
+  const fileName = validateFileName(raw.fileName || fileNameFromUrl(url), label)
+
+  let response: Response | undefined
+  for (let hop = 0; hop <= ATTACHMENT_MAX_REDIRECTS; hop++) {
+    response = await deps.fetch(url.toString(), {
+      method: 'GET',
+      redirect: 'manual',
+      headers: { Accept: '*/*', 'User-Agent': 'paubox-mcp/attachment-fetch' },
+      signal: AbortSignal.timeout(ATTACHMENT_FETCH_TIMEOUT_MS),
+    })
+    if (response.status >= 300 && response.status < 400) {
+      const location = response.headers.get('location')
+      if (!location) throw new Error(`${label}.url redirected without a Location header.`)
+      if (hop === ATTACHMENT_MAX_REDIRECTS) throw new Error(`${label}.url redirected too many times.`)
+      url = await assertFetchableUrl(new URL(location, url).toString(), label, deps.lookup)
+      continue
+    }
+    break
+  }
+  if (!response || !response.ok) {
+    throw new Error(`${label}.url could not be fetched (HTTP ${response?.status ?? 'error'}).`)
+  }
+
+  const declared = Number(response.headers.get('content-length') ?? '0')
+  if (declared > budget) throw tooLarge()
+
+  // Stream so an unbounded body cannot exhaust memory before we notice.
+  const chunks: Uint8Array[] = []
+  let received = 0
+  if (response.body) {
+    const reader = response.body.getReader()
+    for (;;) {
+      const { done, value } = await reader.read()
+      if (done) break
+      received += value.byteLength
+      if (received > budget) {
+        await reader.cancel()
+        throw tooLarge()
+      }
+      chunks.push(value)
+    }
+  } else {
+    const buf = new Uint8Array(await response.arrayBuffer())
+    received = buf.byteLength
+    if (received > budget) throw tooLarge()
+    chunks.push(buf)
+  }
+  if (received === 0) throw new Error(`${label}.url returned an empty body.`)
+
+  const headerType = (response.headers.get('content-type') ?? '').split(';')[0].trim()
+  const contentType = validateContentType(
+    raw.contentType && raw.contentType.trim() ? raw.contentType : headerType || 'application/octet-stream',
+    label,
+  )
+  return { fileName, contentType, content: Buffer.concat(chunks).toString('base64') }
+}
+
+// Resolves a mixed list of inline and url-form attachments into the inline
+// form the Email API expects, enforcing one shared byte budget across both.
+export async function resolveAttachments(
+  attachments: EmailAttachmentInput[] | undefined,
+  deps: AttachmentFetchDeps = {},
+): Promise<EmailAttachment[]> {
+  if (!attachments || attachments.length === 0) return []
+  const resolved: Required<AttachmentFetchDeps> = {
+    fetch: deps.fetch ?? fetch,
+    lookup: deps.lookup ?? defaultLookup,
+  }
+  const out: EmailAttachment[] = []
+  let total = 0
+  for (let index = 0; index < attachments.length; index++) {
+    const raw = attachments[index]
+    const label = `attachments[${index}]`
+    const hasContent = typeof raw.content === 'string' && raw.content.trim().length > 0
+    const hasUrl = typeof raw.url === 'string' && raw.url.trim().length > 0
+    if (hasContent === hasUrl) {
+      throw new Error(`${label} must have exactly one of content or url.`)
+    }
+    const item = hasContent
+      ? normalizeAttachments([{ ...raw, url: undefined }])[0]
+      : await fetchAttachment(raw, label, MAX_ATTACHMENT_BYTES - total, resolved)
+    total += decodedLength(item.content)
+    if (total > MAX_ATTACHMENT_BYTES) throw tooLarge()
+    out.push(item)
+  }
+  return out
 }
 
 const HTML_ESCAPES: Record<string, string> = {
