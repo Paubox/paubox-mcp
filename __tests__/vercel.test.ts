@@ -13,6 +13,7 @@ process.env.AWS_SECRET_ACCESS_KEY = 'wJalrXUtnFEMI/K7MDENG+bPxRfiCYEXAMPLEKEY'
 delete process.env.AWS_SESSION_TOKEN
 delete process.env.AWS_PROFILE
 
+import { jest } from '@jest/globals'
 import { createHash, createHmac } from 'crypto'
 import http from 'http'
 import type { AddressInfo } from 'net'
@@ -25,6 +26,7 @@ import {
   installationAccess,
   installationTeam,
   listProjects,
+  logVercelFailure,
   projectsWithOurKey,
   removeApiKeyEnv,
   signedInUser,
@@ -213,7 +215,13 @@ afterAll(async () => {
   }
 })
 
+let errorLog: string[] = []
+
 beforeEach(() => {
+  errorLog = []
+  jest.spyOn(console, 'error').mockImplementation((...args: unknown[]) => {
+    errorLog.push(args.map(String).join(' '))
+  })
   projects = [
     { id: 'prj_web', name: 'web' },
     { id: 'prj_api', name: 'api' },
@@ -243,6 +251,11 @@ beforeEach(() => {
   revokeKeyStatus = 204
   envPostStatus = null
   redeemStatus = null
+})
+
+afterEach(() => {
+  jest.restoreAllMocks()
+  expect(errorLog.join('\n')).not.toContain('pk_vercel_')
 })
 
 const ours = (projectId: string) => (envs.get(projectId) ?? []).find((e) => e.configurationId === INSTALLATION)
@@ -517,6 +530,24 @@ function checkedProjects(html: string): string[] {
   return [...html.matchAll(/<input type="checkbox" name="project" value="([^"]+)"( checked)?>/g)].filter((m) => m[2]).map((m) => unescapeHtml(m[1]))
 }
 
+describe('logVercelFailure', () => {
+  it('logs the step, error name, message and network cause', () => {
+    const err = new TypeError('fetch failed', { cause: Object.assign(new Error('getaddrinfo'), { code: 'ENOTFOUND' }) })
+    logVercelFailure('connect', err)
+    expect(errorLog).toEqual(['[vercel] connect failed error=TypeError message="fetch failed" cause=ENOTFOUND'])
+  })
+
+  it('logs only the name of a JSON parse error, whose message can quote a token', () => {
+    logVercelFailure('connect', new SyntaxError('Unexpected token, "{"access_token":"tok_secret" is not valid JSON'))
+    expect(errorLog).toEqual(['[vercel] connect failed error=SyntaxError'])
+  })
+
+  it('logs nothing of a thrown non-error', () => {
+    logVercelFailure('connect', 'tok_secret')
+    expect(errorLog).toEqual(['[vercel] connect failed error=non-error'])
+  })
+})
+
 describe('GET /vercel/install', () => {
   it('sends the installer to Sign in with Vercel before showing any project', async () => {
     const start = await install(DEFAULT_INSTALL)
@@ -554,6 +585,7 @@ describe('GET /vercel/install', () => {
 
     expect(res.status).toBe(200)
     expect(res.text).toContain('Could Not Reach Vercel')
+    expect(errorLog).toContain('[vercel] team check failed error=Error message="Vercel team members failed with 503"')
     expect(res.text).toContain('Use Configure on the Paubox integration in Vercel to pick projects.')
     expect(unescapeHtml(res.text)).toContain(`<a class="open" href="${NEXT}">Return to Vercel</a>`)
     expect(revokedUserTokens).toEqual(['user-member'])
@@ -636,6 +668,7 @@ describe('GET /vercel/install', () => {
     expect(res.status).toBe(400)
     expect(res.text).toContain('Install Link Expired')
     expect(setCookies(res)).toHaveLength(0)
+    expect(errorLog.join('\n')).toMatch(/^\[vercel\] install code exchange failed error=Error message="Vercel install code exchange failed with 4\d\d"$/m)
   })
 })
 
@@ -766,6 +799,7 @@ describe('POST /vercel/projects and /oauth/callback: install', () => {
 
     expect(done.text).toContain('Could Not Connect Paubox')
     expect(redeems).toHaveLength(0)
+    expect(errorLog).toContain('[vercel] connect failed error=Error message="Vercel installation token failed with 500"')
   })
 
   it('treats an approval-page error other than a cancel as a failure', async () => {
@@ -789,6 +823,16 @@ describe('POST /vercel/projects and /oauth/callback: install', () => {
     expect(done.status).toBe(200)
     expect(done.text).toContain('Could Not Connect Paubox')
     expect(envCreates).toHaveLength(0)
+    expect(errorLog.join('\n')).toMatch(/^\[vercel\] connect failed error=Error message="IAM redeem failed with 500 \(request pbmcp-[0-9a-f-]+\)"$/m)
+  })
+
+  it('logs why when Vercel fails while saving the picked projects', async () => {
+    const { cookie } = await picker()
+    installTokenStatus = 500
+    const res = await submit(cookie, 'project=prj_web')
+
+    expect(res.text).toContain('Could Not Reach Vercel')
+    expect(errorLog).toContain('[vercel] project update failed error=Error message="Vercel installation token failed with 500"')
   })
 })
 
@@ -950,5 +994,6 @@ describe('POST /vercel/webhook', () => {
     revokeStatus = 500
     const res = await webhook(removed, sign(removed))
     expect(res.status).toBe(502)
+    expect(errorLog.join('\n')).toMatch(/^\[vercel\] uninstall revoke failed error=Error message="IAM revoke failed with 500 \(request pbmcp-[0-9a-f-]+\)"$/m)
   })
 })

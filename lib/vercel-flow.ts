@@ -10,6 +10,7 @@ import {
   addApiKeyEnv,
   installationAccess,
   listProjects,
+  logVercelFailure,
   vercelConfig,
   vercelSignInUrl,
   type Project,
@@ -207,6 +208,7 @@ export async function finishVercelSignIn(
     if (results.includes('failed')) lines.push(`Vercel didn't answer for ${named('failed')}. Use Configure to try again.`)
     return vercelDone(flow.next, added ? 'Some Projects Not Updated' : 'No Projects Updated', lines, false, headers)
   } catch (err) {
+    logVercelFailure('connect', err)
     Sentry.captureException(err)
     return vercelDone(flow.next, 'Could Not Connect Paubox', ['Paubox could not finish connecting. Try again from Vercel.'], false, headers)
   }

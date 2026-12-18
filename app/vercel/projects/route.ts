@@ -3,7 +3,7 @@ import { type NextRequest } from 'next/server'
 import { messagePage } from '../../../lib/client-redirect'
 import { openVercelSession } from '../../../lib/oauth-jwt'
 import { signInConfig } from '../../../lib/paubox-sign-in'
-import { installationAccess, listProjects, projectsWithOurKey, removeApiKeyEnv, vercelConfig } from '../../../lib/vercel'
+import { installationAccess, listProjects, logVercelFailure, projectsWithOurKey, removeApiKeyEnv, vercelConfig } from '../../../lib/vercel'
 import {
   MAX_NEW_PROJECTS,
   startPauboxSignIn,
@@ -57,6 +57,7 @@ export async function POST(request: NextRequest) {
       : ['Nothing changed.']
     return vercelDone(session.next, 'Projects Updated', lines, true, { 'Set-Cookie': vercelCookie('', 0) })
   } catch (err) {
+    logVercelFailure('project update', err)
     Sentry.captureException(err)
     return vercelDone(session.next, 'Could Not Reach Vercel', ['Try again in a moment.'], false)
   }

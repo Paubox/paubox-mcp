@@ -51,6 +51,17 @@ export class VercelError extends Error {
   }
 }
 
+/**
+ * One log line per failed Vercel step, because pauboxlab can't reach Sentry. A JSON parse
+ * error's message quotes the body, which may hold a token, so only its name is logged.
+ */
+export function logVercelFailure(step: string, err: unknown): void {
+  if (!(err instanceof Error)) return console.error(`[vercel] ${step} failed error=non-error`)
+  const message = err instanceof SyntaxError ? '' : ` message=${JSON.stringify(err.message)}`
+  const cause = (err.cause as { code?: unknown } | undefined)?.code
+  console.error(`[vercel] ${step} failed error=${err.name}${message}${typeof cause === 'string' ? ` cause=${cause}` : ''}`)
+}
+
 async function readJson<T>(res: Response, what: string): Promise<T> {
   if (!res.ok) {
     await res.body?.cancel()

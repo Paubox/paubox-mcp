@@ -3,7 +3,7 @@ import { type NextRequest } from 'next/server'
 import { messagePage } from '../../../lib/client-redirect'
 import { getPublicOrigin } from '../../../lib/origin'
 import { signInConfig } from '../../../lib/paubox-sign-in'
-import { exchangeInstallCode, VercelError, vercelConfig } from '../../../lib/vercel'
+import { exchangeInstallCode, logVercelFailure, VercelError, vercelConfig } from '../../../lib/vercel'
 import { startVercelSignIn, vercelNextUrl } from '../../../lib/vercel-flow'
 
 // The integration's Redirect URL: Vercel opens it in a popup after a team installs Paubox,
@@ -26,6 +26,7 @@ export async function GET(request: NextRequest) {
     installationId = await exchangeInstallCode(config, code, `${getPublicOrigin(request)}/vercel/install`)
   } catch (err) {
     // A 4xx is a spent or expired code (a refreshed popup); anything else is Vercel failing.
+    logVercelFailure('install code exchange', err)
     if (!(err instanceof VercelError && err.status < 500)) Sentry.captureException(err)
     return messagePage(400, 'Install Link Expired', [
       'Close this window. If Paubox now shows in your Vercel integrations, use Configure on it to pick projects; otherwise install it again.',

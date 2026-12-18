@@ -10,6 +10,7 @@ import {
   installationAccess,
   installationTeam,
   listProjects,
+  logVercelFailure,
   projectsWithOurKey,
   revokeUserToken,
   signedInUser,
@@ -76,6 +77,7 @@ export async function GET(request: NextRequest) {
     const verified = await sealVercelSession({ installationId, verified: true, mode, team, next })
     return projectPicker(signIn, team, projects, checked, mode, vercelCookie(verified, SIGN_IN_TTL_SECONDS))
   } catch (err) {
+    logVercelFailure('team check', err)
     Sentry.captureException(err)
     return vercelDone(next, 'Could Not Reach Vercel', [retry], false, clearCookie)
   }

@@ -1,7 +1,7 @@
 import * as Sentry from '@sentry/nextjs'
 import { type NextRequest } from 'next/server'
 import { revokeVercelInstallation, signInConfig } from '../../../lib/paubox-sign-in'
-import { INSTALLATION_ID, validWebhookSignature, vercelConfig } from '../../../lib/vercel'
+import { INSTALLATION_ID, logVercelFailure, validWebhookSignature, vercelConfig } from '../../../lib/vercel'
 
 // The integration's Webhook URL. Uninstalling Paubox from a Vercel team revokes every
 // key it created there; a 5xx makes Vercel retry, and IAM's revoke is idempotent.
@@ -27,6 +27,7 @@ export async function POST(request: NextRequest) {
   try {
     await revokeVercelInstallation(signIn, installationId)
   } catch (err) {
+    logVercelFailure('uninstall revoke', err)
     Sentry.captureException(err)
     return new Response(null, { status: 502 })
   }
