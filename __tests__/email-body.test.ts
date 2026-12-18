@@ -6,6 +6,8 @@
 import {
   escapeHtml,
   normalizeAttachments,
+  resolveAttachments,
+  isPrivateAddress,
   renderHtmlBody,
   chooseHtmlBody,
   MAX_ATTACHMENT_BYTES,
@@ -146,6 +148,7 @@ describe('src/email-body.ts stays in sync with lib/email-body.ts', () => {
     expect(typeof stdioCopy.renderHtmlBody).toBe('function')
     expect(typeof stdioCopy.normalizeAttachments).toBe('function')
     expect(typeof stdioCopy.chooseHtmlBody).toBe('function')
+    expect(typeof stdioCopy.resolveAttachments).toBe('function')
     expect(stdioCopy.renderHtmlBody('a\n\nb')).toBe(renderHtmlBody('a\n\nb'))
   })
 })
@@ -255,5 +258,110 @@ describe('paubox-email attachments pass-through', () => {
     const body = calls[0].data as { data: { message: { attachments: unknown }; scheduled_at: string } }
     expect(body.data.message.attachments).toEqual([attachment])
     expect(body.data.scheduled_at).toBe('2026-09-11T18:00:00Z')
+  })
+})
+
+describe('isPrivateAddress', () => {
+  it('flags loopback, RFC1918, link-local, CGNAT, multicast and IPv6 private ranges', () => {
+    for (const ip of ['127.0.0.1', '10.1.2.3', '172.16.0.1', '172.31.255.255', '192.168.1.1', '169.254.169.254', '100.64.0.1', '0.0.0.0', '224.0.0.1', '::1', 'fe80::1', 'fd00::1', '::ffff:10.0.0.1']) {
+      expect(isPrivateAddress(ip)).toBe(true)
+    }
+  })
+  it('allows public addresses', () => {
+    for (const ip of ['8.8.8.8', '172.32.0.1', '100.128.0.1', '2606:4700::1111']) {
+      expect(isPrivateAddress(ip)).toBe(false)
+    }
+  })
+})
+
+describe('resolveAttachments (url form)', () => {
+  const PDF = Buffer.from('%PDF-1.4 fake pdf bytes')
+  const publicLookup = async () => ['93.184.216.34']
+  const privateLookup = async () => ['10.0.0.5']
+
+  function fakeFetch(responses: Record<string, () => Response>) {
+    const calls: string[] = []
+    const fn = (async (input: string | URL | Request) => {
+      const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url
+      calls.push(url)
+      const make = responses[url]
+      if (!make) return new Response('not found', { status: 404 })
+      return make()
+    }) as unknown as typeof fetch
+    return { fn, calls }
+  }
+
+  it('downloads a url attachment, base64-encodes it and infers name and type', async () => {
+    const { fn, calls } = fakeFetch({
+      'https://example.com/files/Report-2026.pdf': () =>
+        new Response(PDF, { status: 200, headers: { 'content-type': 'application/pdf; charset=binary' } }),
+    })
+    const out = await resolveAttachments([{ url: 'https://example.com/files/Report-2026.pdf' }], { fetch: fn, lookup: publicLookup })
+    expect(calls).toEqual(['https://example.com/files/Report-2026.pdf'])
+    expect(out).toEqual([{ fileName: 'Report-2026.pdf', contentType: 'application/pdf', content: PDF.toString('base64') }])
+  })
+
+  it('lets the caller override fileName and contentType', async () => {
+    const { fn } = fakeFetch({ 'https://example.com/x': () => new Response(PDF, { status: 200 }) })
+    const [out] = await resolveAttachments([{ url: 'https://example.com/x', fileName: 'openings.pdf', contentType: 'application/pdf' }], { fetch: fn, lookup: publicLookup })
+    expect(out.fileName).toBe('openings.pdf')
+    expect(out.contentType).toBe('application/pdf')
+  })
+
+  it('follows a redirect to another public host, re-validating it', async () => {
+    const { fn, calls } = fakeFetch({
+      'https://a.example.com/f.pdf': () => new Response(null, { status: 302, headers: { location: 'https://b.example.com/f.pdf' } }),
+      'https://b.example.com/f.pdf': () => new Response(PDF, { status: 200, headers: { 'content-type': 'application/pdf' } }),
+    })
+    const [out] = await resolveAttachments([{ url: 'https://a.example.com/f.pdf' }], { fetch: fn, lookup: publicLookup })
+    expect(calls).toEqual(['https://a.example.com/f.pdf', 'https://b.example.com/f.pdf'])
+    expect(out.content).toBe(PDF.toString('base64'))
+  })
+
+  it('rejects http, credentials in the URL, localhost, and hosts that resolve to private addresses', async () => {
+    const { fn } = fakeFetch({})
+    await expect(resolveAttachments([{ url: 'http://example.com/f.pdf' }], { fetch: fn, lookup: publicLookup })).rejects.toThrow('must use https')
+    await expect(resolveAttachments([{ url: 'https://user:pw@example.com/f.pdf' }], { fetch: fn, lookup: publicLookup })).rejects.toThrow('credentials')
+    await expect(resolveAttachments([{ url: 'https://localhost/f.pdf' }], { fetch: fn, lookup: publicLookup })).rejects.toThrow('public host')
+    await expect(resolveAttachments([{ url: 'https://internal.example.com/f.pdf' }], { fetch: fn, lookup: privateLookup })).rejects.toThrow('public host')
+  })
+
+  it('rejects a redirect that lands on a private address', async () => {
+    const lookup = async (h: string) => (h === 'a.example.com' ? ['93.184.216.34'] : ['169.254.169.254'])
+    const { fn } = fakeFetch({
+      'https://a.example.com/f.pdf': () => new Response(null, { status: 302, headers: { location: 'https://meta.example.com/' } }),
+    })
+    await expect(resolveAttachments([{ url: 'https://a.example.com/f.pdf' }], { fetch: fn, lookup })).rejects.toThrow('public host')
+  })
+
+  it('surfaces non-2xx responses and empty bodies as errors', async () => {
+    const { fn } = fakeFetch({
+      'https://example.com/missing.pdf': () => new Response('nope', { status: 404 }),
+      'https://example.com/empty.pdf': () => new Response(new Uint8Array(0), { status: 200 }),
+    })
+    await expect(resolveAttachments([{ url: 'https://example.com/missing.pdf' }], { fetch: fn, lookup: publicLookup })).rejects.toThrow('HTTP 404')
+    await expect(resolveAttachments([{ url: 'https://example.com/empty.pdf' }], { fetch: fn, lookup: publicLookup })).rejects.toThrow('empty body')
+  })
+
+  it('enforces the size budget from Content-Length before downloading', async () => {
+    const { fn } = fakeFetch({
+      'https://example.com/huge.pdf': () => new Response(PDF, { status: 200, headers: { 'content-length': String(26 * 1024 * 1024) } }),
+    })
+    await expect(resolveAttachments([{ url: 'https://example.com/huge.pdf' }], { fetch: fn, lookup: publicLookup })).rejects.toThrow('25 MB')
+  })
+
+  it('requires exactly one of content or url', async () => {
+    await expect(resolveAttachments([{ fileName: 'x.pdf', contentType: 'application/pdf' }])).rejects.toThrow('exactly one of content or url')
+    await expect(resolveAttachments([{ fileName: 'x.pdf', contentType: 'application/pdf', content: 'QQ==', url: 'https://example.com/x' }])).rejects.toThrow('exactly one of content or url')
+  })
+
+  it('mixes inline and url attachments in one call without touching the network for inline ones', async () => {
+    const { fn, calls } = fakeFetch({ 'https://example.com/b.pdf': () => new Response(PDF, { status: 200, headers: { 'content-type': 'application/pdf' } }) })
+    const out = await resolveAttachments(
+      [{ fileName: 'a.txt', contentType: 'text/plain', content: Buffer.from('hi').toString('base64') }, { url: 'https://example.com/b.pdf' }],
+      { fetch: fn, lookup: publicLookup },
+    )
+    expect(out.map((a) => a.fileName)).toEqual(['a.txt', 'b.pdf'])
+    expect(calls).toEqual(['https://example.com/b.pdf'])
   })
 })

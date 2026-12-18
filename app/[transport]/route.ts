@@ -10,7 +10,7 @@ import { verifyAccessToken } from '../../lib/oauth-jwt'
 import { getPublicOrigin } from '../../lib/origin'
 import { checkPauboxCredentials } from '../../lib/paubox-credentials'
 import { EMAIL_API_BASE_URL, sendEmail, getEmailDisposition, scheduleEmail, getScheduledEmail, rescheduleEmail, cancelScheduledEmail } from '../../lib/paubox-email'
-import { normalizeAttachments, chooseHtmlBody, type EmailAttachment } from '../../lib/email-body'
+import { resolveAttachments, chooseHtmlBody, type EmailAttachmentInput } from '../../lib/email-body'
 import {
   FORMS_BASE_URL,
   createFormsClient,
@@ -220,13 +220,14 @@ const mcpHandler = createMcpHandler(
         attachments: z
           .array(
             z.object({
-              fileName: z.string().describe("Filename shown to the recipient, e.g. report.pdf"),
-              contentType: z.string().describe("MIME type, e.g. application/pdf"),
-              content: z.string().describe("Base64-encoded file content"),
+              fileName: z.string().optional().describe("Filename shown to the recipient, e.g. report.pdf. Defaults to the URL's last path segment for url attachments."),
+              contentType: z.string().optional().describe("MIME type, e.g. application/pdf. Defaults to the response Content-Type for url attachments."),
+              content: z.string().optional().describe("Base64-encoded file content. Provide exactly one of content or url."),
+              url: z.string().optional().describe("https URL the server downloads the file from (public hosts only). Provide exactly one of content or url. Use this for anything larger than a few KB."),
             })
           )
           .optional()
-          .describe("Optional file attachments (base64-encoded; 25 MB total limit)"),
+          .describe("Optional file attachments: inline base64 content, or an https url the server downloads; 25 MB total limit"),
         idempotencyKey: z.string().min(1).max(255).regex(/^[\x21-\x7e]+$/, "Must be printable ASCII with no spaces").optional().describe("Optional key that makes this send safe to retry. Derive it from the task, e.g. \"results-<recordId>\" or \"<workflowId>-<contactId>-<step>\", and pass the same key if you retry this call after an error or timeout: Paubox then returns the original Source Tracking ID instead of sending a second email. Use a new key for each new message; reusing a key with different content is rejected. 1-255 printable ASCII characters, no spaces."),
         externalId: z.string().min(1).max(255).optional().describe("Optional ID of the recipient's record in your own system, e.g. a CRM contact ID such as \"ghl:contact:551\". Returned by check_email_status. Must not contain PHI: no names, MRNs or dates of birth."),
       },
@@ -239,7 +240,7 @@ const mcpHandler = createMcpHandler(
         cc?: string[];
         bcc?: string[];
         forceSecureNotification?: boolean;
-        attachments?: EmailAttachment[];
+        attachments?: EmailAttachmentInput[];
         idempotencyKey?: string;
         externalId?: string;
       }) => {
@@ -259,7 +260,7 @@ const mcpHandler = createMcpHandler(
             subject,
             textContent: message.trim(),
             htmlContent: chooseHtmlBody(message, html),
-            attachments: normalizeAttachments(attachments),
+            attachments: await resolveAttachments(attachments),
             cc,
             bcc,
             forceSecureNotification: forceSecureNotification ?? false,
@@ -349,13 +350,14 @@ const mcpHandler = createMcpHandler(
         attachments: z
           .array(
             z.object({
-              fileName: z.string().describe("Filename shown to the recipient, e.g. report.pdf"),
-              contentType: z.string().describe("MIME type, e.g. application/pdf"),
-              content: z.string().describe("Base64-encoded file content"),
+              fileName: z.string().optional().describe("Filename shown to the recipient, e.g. report.pdf. Defaults to the URL's last path segment for url attachments."),
+              contentType: z.string().optional().describe("MIME type, e.g. application/pdf. Defaults to the response Content-Type for url attachments."),
+              content: z.string().optional().describe("Base64-encoded file content. Provide exactly one of content or url."),
+              url: z.string().optional().describe("https URL the server downloads the file from (public hosts only). Provide exactly one of content or url. Use this for anything larger than a few KB."),
             })
           )
           .optional()
-          .describe("Optional file attachments (base64-encoded; 25 MB total limit)"),
+          .describe("Optional file attachments: inline base64 content, or an https url the server downloads; 25 MB total limit"),
       },
       async ({ from, to, subject, message, html, scheduledAt, cc, bcc, forceSecureNotification, attachments }: {
         from: string;
@@ -367,7 +369,7 @@ const mcpHandler = createMcpHandler(
         cc?: string[];
         bcc?: string[];
         forceSecureNotification?: boolean;
-        attachments?: EmailAttachment[];
+        attachments?: EmailAttachmentInput[];
       }) => {
         try {
           const { apiKey } = resolveCredentials()
@@ -385,7 +387,7 @@ const mcpHandler = createMcpHandler(
             subject,
             textContent: message.trim(),
             htmlContent: chooseHtmlBody(message, html),
-            attachments: normalizeAttachments(attachments),
+            attachments: await resolveAttachments(attachments),
             cc,
             bcc,
             forceSecureNotification: forceSecureNotification ?? false,
