@@ -12,8 +12,8 @@ import {
   listProjects,
   projectsWithOurKey,
   revokeUserToken,
+  signedInUser,
   vercelConfig,
-  type InstallationAccess,
 } from '../../../../lib/vercel'
 import {
   projectPicker,
@@ -47,14 +47,14 @@ export async function GET(request: NextRequest) {
 
   try {
     const userToken = await exchangeUserCode(config, code, session.verifier, `${getPublicOrigin(request)}${VERCEL_SIGN_IN_CALLBACK}`)
-    let access: InstallationAccess
-    let allowed: boolean
+    let userId: string
     try {
-      access = await installationAccess(config, installationId)
-      allowed = await canManageInstallation(userToken, installationId, access.teamId)
+      userId = await signedInUser(userToken)
     } finally {
       await revokeUserToken(config, userToken)
     }
+    const access = await installationAccess(config, installationId)
+    const allowed = await canManageInstallation(access, userId)
     if (!allowed) {
       return messagePage(
         403,

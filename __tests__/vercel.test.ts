@@ -27,6 +27,7 @@ import {
   listProjects,
   projectsWithOurKey,
   removeApiKeyEnv,
+  signedInUser,
   validWebhookSignature,
   vercelConfig,
   vercelSignInUrl,
@@ -47,13 +48,20 @@ const challengeOf = (verifier: string) => createHash('sha256').update(verifier).
 interface Env { id: string; key: string; value: string; configurationId?: string }
 let projects: Array<{ id: string; name: string }>
 let envs: Map<string, Env[]>
+// The signed-in member's entry in the team's member list, after `otherMembers` others.
 let teamRole: string
+let memberConfirmed: boolean
+let otherMembers: number
+let membersStatus: number | null
+let memberRequests: number
+let userinfoStatus: number | null
+let userinfoSub: unknown
+// Replaces the members list's pagination when set, to test odd cursors.
+let membersPagination: unknown
 // Small by default so the pagination test needs several pages.
 let pageSize: number
 let installTokenStatus: number
-let configurationTeam: string | null
 let envPostStatus: number | null
-let configurationStatus: number | null
 let team: { name?: string; slug?: string } | null
 let envCreates: Array<{ projectId: string; query: string }>
 const revokedUserTokens: string[] = []
@@ -88,22 +96,29 @@ function vercelHandler(req: http.IncomingMessage, res: http.ServerResponse, raw:
     const tokens: Record<string, string> = { 'member-code': 'user-member', 'outsider-code': 'user-outsider' }
     return tokens[form.code] ? json(200, { access_token: tokens[form.code], token_type: 'Bearer' }) : json(400, { error: 'invalid_grant' })
   }
+  if (req.method === 'POST' && path === '/login/oauth/userinfo') {
+    if (userinfoStatus) return json(userinfoStatus, {})
+    const subs: Record<string, unknown> = { 'Bearer user-member': userinfoSub, 'Bearer user-outsider': 'uid_outsider' }
+    return auth in subs ? json(200, subs[auth] === undefined ? {} : { sub: subs[auth] }) : json(401, { error: 'invalid_token' })
+  }
+  if (req.method === 'GET' && path === `/v3/teams/${TEAM}/members` && auth === `Bearer ${INSTALL_TOKEN}`) {
+    memberRequests++
+    if (membersStatus) return json(membersStatus, {})
+    const all = [
+      ...Array.from({ length: otherMembers }, (_, i) => ({ uid: `uid_other_${i}`, role: 'OWNER', confirmed: true })),
+      { uid: 'uid_member', role: teamRole, confirmed: memberConfirmed },
+    ]
+    // Two a page, whatever `limit` asks, so the member is found on a later page.
+    const start = Number(url.searchParams.get('until') ?? 0)
+    const next = start + 2 < all.length ? start + 2 : null
+    return json(200, { members: all.slice(start, start + 2), pagination: membersPagination ?? { count: 2, next } })
+  }
   if (req.method === 'POST' && path === '/login/oauth/token/revoke') {
     revokedUserTokens.push(form.token)
     return json(200, {})
   }
-  if (req.method === 'GET' && path === `/v1/integrations/configuration/${INSTALLATION}`) {
-    if (configurationStatus) return json(configurationStatus, {})
-    return auth === 'Bearer user-member' && url.searchParams.get('teamId') === TEAM
-      ? json(200, { id: INSTALLATION, teamId: configurationTeam })
-      : json(403, {})
-  }
-  if (req.method === 'GET' && path === `/v2/teams/${TEAM}`) {
-    if (auth === `Bearer ${INSTALL_TOKEN}`) return team ? json(200, { id: TEAM, ...team }) : json(500, {})
-    return auth === 'Bearer user-member' ? json(200, { id: TEAM, membership: { role: teamRole } }) : json(403, {})
-  }
-  if (req.method === 'GET' && path === '/v2/user' && auth === `Bearer ${INSTALL_TOKEN}`) {
-    return json(200, { user: { id: 'user_1', name: 'Pat Lee', username: 'pat' } })
+  if (req.method === 'GET' && path === `/v2/teams/${TEAM}` && auth === `Bearer ${INSTALL_TOKEN}`) {
+    return team ? json(200, { id: TEAM, ...team }) : json(500, {})
   }
   // Everything below is the installation's own API access.
   if (auth !== `Bearer ${INSTALL_TOKEN}` || url.searchParams.get('teamId') !== TEAM) return json(403, { error: 'forbidden' })
@@ -206,9 +221,15 @@ beforeEach(() => {
   ]
   envs = new Map()
   teamRole = 'MEMBER'
+  memberConfirmed = true
+  otherMembers = 3
+  membersStatus = null
+  memberRequests = 0
+  userinfoStatus = null
+  userinfoSub = 'uid_member'
+  membersPagination = undefined
   pageSize = 2
   installTokenStatus = 200
-  configurationTeam = TEAM
   team = { name: 'Acme Health', slug: 'acme' }
   revokedKeys.length = 0
   envCreates = []
@@ -221,7 +242,6 @@ beforeEach(() => {
   revokeStatus = 204
   revokeKeyStatus = 204
   envPostStatus = null
-  configurationStatus = null
   redeemStatus = null
 })
 
@@ -277,8 +297,8 @@ describe('lib/vercel', () => {
       await expect(installationTeam(access)).resolves.toBe('Acme Health (acme)')
     })
 
-    it('names a personal account by its user', async () => {
-      await expect(installationTeam({ token: INSTALL_TOKEN, teamId: null })).resolves.toBe('Pat Lee (pat)')
+    it('throws for an installation without a team', async () => {
+      await expect(installationTeam({ token: INSTALL_TOKEN, teamId: null })).rejects.toThrow('no team')
     })
 
     it('shows the slug once when the name is the same', async () => {
@@ -361,29 +381,68 @@ describe('lib/vercel', () => {
     expect(envs.get('prj_api')!.map((e) => e.id)).toEqual(['env_theirs'])
   })
 
+  describe('signedInUser', () => {
+    it("returns the Vercel user ID behind the sign-in token", async () => {
+      await expect(signedInUser('user-member')).resolves.toBe('uid_member')
+    })
+
+    it('throws when Vercel refuses the token', async () => {
+      await expect(signedInUser('user-unknown')).rejects.toThrow('user info failed with 401')
+    })
+
+    it.each([undefined, '', 123])('throws when the user ID is %p, so an empty ID can never match', async (sub: unknown) => {
+      userinfoSub = sub
+      await expect(signedInUser('user-member')).rejects.toThrow('returned no user')
+    })
+  })
+
   describe('canManageInstallation', () => {
-    it.each(['OWNER', 'MEMBER'])('allows a team %s who can read the installation', async (role: string) => {
+    const access: InstallationAccess = { token: INSTALL_TOKEN, teamId: TEAM }
+
+    it.each(['OWNER', 'MEMBER'])('allows a team %s, found on a later page of members', async (role: string) => {
       teamRole = role
-      await expect(canManageInstallation('user-member', INSTALLATION, TEAM)).resolves.toBe(true)
+      await expect(canManageInstallation(access, 'uid_member')).resolves.toBe(true)
+      expect(memberRequests).toBe(2)
     })
 
-    it.each(['DEVELOPER', 'VIEWER', 'BILLING', 'CONTRIBUTOR'])('refuses a team %s', async (role: string) => {
+    it.each(['DEVELOPER', 'VIEWER', 'BILLING', 'CONTRIBUTOR', 'SECURITY'])('refuses a team %s', async (role: string) => {
       teamRole = role
-      await expect(canManageInstallation('user-member', INSTALLATION, TEAM)).resolves.toBe(false)
+      await expect(canManageInstallation(access, 'uid_member')).resolves.toBe(false)
     })
 
-    it.each([503, 429])('throws on a %i, so an outage reads as "try again", not "not allowed"', async (status: number) => {
-      configurationStatus = status
-      await expect(canManageInstallation('user-member', INSTALLATION, TEAM)).rejects.toThrow(`failed with ${status}`)
+    it('refuses a member who has not confirmed joining', async () => {
+      memberConfirmed = false
+      await expect(canManageInstallation(access, 'uid_member')).resolves.toBe(false)
     })
 
-    it('refuses someone who cannot read the installation', async () => {
-      await expect(canManageInstallation('user-outsider', INSTALLATION, TEAM)).resolves.toBe(false)
+    it('refuses someone who is not on the team', async () => {
+      await expect(canManageInstallation(access, 'uid_outsider')).resolves.toBe(false)
     })
 
-    it("skips the role check only when the installation really isn't a team's", async () => {
-      configurationTeam = null
-      await expect(canManageInstallation('user-member', INSTALLATION, TEAM)).resolves.toBe(false)
+    it('stops after 20 pages of members', async () => {
+      otherMembers = 100
+      await expect(canManageInstallation(access, 'uid_member')).resolves.toBe(false)
+      expect(memberRequests).toBe(20)
+    })
+
+    it.each([503, 429, 403])('throws on a %i, so a failure reads as "try again", not "not allowed"', async (status: number) => {
+      membersStatus = status
+      await expect(canManageInstallation(access, 'uid_member')).rejects.toThrow(`team members failed with ${status}`)
+    })
+
+    it('refuses an installation without a team, or an empty user ID', async () => {
+      await expect(canManageInstallation({ token: INSTALL_TOKEN, teamId: null }, 'uid_member')).resolves.toBe(false)
+      await expect(canManageInstallation(access, '')).resolves.toBe(false)
+      expect(memberRequests).toBe(0)
+    })
+
+    it.each([
+      ['repeats its cursor', { count: 2, next: 0 }],
+      ['has no cursor', { count: 2, next: null }],
+      ['gives a cursor that is not a number', { count: 2, next: '2' }],
+    ])('stops, refusing, when the member list %s', async (_: string, pagination: unknown) => {
+      membersPagination = pagination
+      await expect(canManageInstallation(access, 'uid_member')).resolves.toBe(false)
     })
   })
 
@@ -490,7 +549,7 @@ describe('GET /vercel/install', () => {
   })
 
   it('says Vercel failed, not "not allowed", when the role check hits an outage', async () => {
-    configurationStatus = 503
+    membersStatus = 503
     const { res } = await picker()
 
     expect(res.status).toBe(200)
@@ -791,6 +850,15 @@ describe('Configure', () => {
     expect(res.text).toContain('Only an owner or member of the Vercel team that installed Paubox can choose its projects.')
     expect(revokedUserTokens).toHaveLength(1)
     expect(cookie).toBe(`${VERCEL_COOKIE}=`)
+  })
+
+  it("says Vercel failed when it won't say who signed in, and still revokes the token", async () => {
+    userinfoStatus = 500
+    const { res } = await signedInPicker()
+
+    expect(res.text).toContain('Could Not Reach Vercel')
+    expect(revokedUserTokens).toEqual(['user-member'])
+    expect(memberRequests).toBe(0)
   })
 
   it("revokes the visitor's Vercel token even when the installation can't be reached", async () => {

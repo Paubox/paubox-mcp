@@ -10,6 +10,7 @@ const TIMEOUT_MS = 10_000
 const MANAGING_ROLES = new Set(['OWNER', 'MEMBER'])
 // ponytail: 20 pages of 100 projects; a team past 2,000 projects sees only the newest.
 const MAX_PROJECT_PAGES = 20
+const MAX_MEMBER_PAGES = 20
 
 const ENV_NAMES = ['VERCEL_CLIENT_ID', 'VERCEL_CLIENT_SECRET', 'VERCEL_APP_CLIENT_ID', 'VERCEL_APP_CLIENT_SECRET'] as const
 
@@ -111,15 +112,11 @@ export interface Project {
  * Throws rather than return nothing: a picker without it is how a stolen install link fools someone.
  */
 export async function installationTeam(access: InstallationAccess): Promise<string> {
-  const { name, slug } = access.teamId
-    ? await readJson<{ name?: unknown; slug?: unknown }>(
-        await vercel(`/v2/teams/${encodeURIComponent(access.teamId)}`, bearer(access.token)),
-        'team lookup',
-      )
-    : await readJson<{ user?: { name?: unknown; username?: unknown } }>(
-        await vercel('/v2/user', bearer(access.token)),
-        'user lookup',
-      ).then(({ user }) => ({ name: user?.name, slug: user?.username }))
+  if (!access.teamId) throw new Error('Vercel returned no team for the installation')
+  const { name, slug } = await readJson<{ name?: unknown; slug?: unknown }>(
+    await vercel(`/v2/teams/${encodeURIComponent(access.teamId)}`, bearer(access.token)),
+    'team lookup',
+  )
   if (typeof slug !== 'string' || !TEAM_SLUG.test(slug)) throw new Error('Vercel returned no usable team slug')
   // The name is the team's own text, so it is cleaned, and it is cut rather than the slug.
   const clean = typeof name === 'string' ? name.replace(FORMAT_CHARS, '').replace(BREAKS, ' ').trim() : ''
@@ -272,32 +269,39 @@ export async function exchangeUserCode(
   return body.access_token
 }
 
-/**
- * Whether the signed-in Vercel user may change this installation's projects: they can
- * read the installation, and on a team they are an owner or member. Vercel passes only
- * the installation ID to Configure, so this is the proof that it's theirs.
- */
-export async function canManageInstallation(userToken: string, installationId: string, teamId: string | null): Promise<boolean> {
-  const installation = await vercel(
-    teamPath(`/v1/integrations/configuration/${encodeURIComponent(installationId)}`, teamId),
-    bearer(userToken),
+/** Vercel's user ID for whoever signed in. Needs only the `openid` scope. */
+export async function signedInUser(userToken: string): Promise<string> {
+  const { sub } = await readJson<{ sub?: unknown }>(
+    await vercel('/login/oauth/userinfo', { method: 'POST', ...bearer(userToken) }),
+    'user info',
   )
-  if (!(await allowedBy(installation, 'installation check'))) return false
-  // Without a team there's no role to check, so the installation must really be a personal one.
-  const found = (await installation.json().catch(() => null)) as { teamId?: unknown } | null
-  if ((found?.teamId ?? null) !== teamId) return false
-  if (!teamId) return true
-  const team = await vercel(`/v2/teams/${encodeURIComponent(teamId)}`, bearer(userToken))
-  if (!(await allowedBy(team, 'team check'))) return false
-  const body = (await team.json().catch(() => null)) as { membership?: { role?: unknown } } | null
-  return MANAGING_ROLES.has(String(body?.membership?.role))
+  if (typeof sub !== 'string' || !sub) throw new Error('Sign in with Vercel returned no user')
+  return sub
 }
 
-/** A refusal is an answer; an outage or rate limit throws, so the user sees "try again", not "not allowed". */
-async function allowedBy(res: Response, what: string): Promise<boolean> {
-  if (res.ok) return true
-  await res.body?.cancel()
-  if (res.status >= 500 || res.status === 429) throw new VercelError(what, res.status)
+/**
+ * Whether this Vercel user may pick the installation's projects: a confirmed owner or member of
+ * its team. Asked with the installation's own token, because Sign in with Vercel's team
+ * permissions are a private beta. Every Vercel account has been a team since 2024, so no team
+ * means something is off, and that refuses.
+ */
+export async function canManageInstallation(access: InstallationAccess, userId: string): Promise<boolean> {
+  if (!access.teamId || !userId) return false
+  let until: string | null = null
+  // ponytail: 2,000 members at most; past that, find the user by username (the `profile` scope).
+  for (let page = 0; page < MAX_MEMBER_PAGES; page++) {
+    const query: string = `limit=100${until ? `&until=${encodeURIComponent(until)}` : ''}`
+    const body: { members?: unknown; pagination?: { next?: unknown } } = await readJson(
+      await vercel(`/v3/teams/${encodeURIComponent(access.teamId)}/members?${query}`, bearer(access.token)),
+      'team members',
+    )
+    const members = (Array.isArray(body.members) ? body.members : []) as Array<{ uid?: unknown; role?: unknown; confirmed?: unknown }>
+    const member = members.find((m) => m?.uid === userId)
+    if (member) return member.confirmed === true && MANAGING_ROLES.has(String(member.role))
+    const next: unknown = body.pagination?.next
+    if (typeof next !== 'number' || String(next) === until) return false
+    until = String(next)
+  }
   return false
 }
 
