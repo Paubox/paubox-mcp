@@ -387,7 +387,7 @@ describe('tools/list follows the key\'s scopes', () => {
     'get_marketing_bulk_job',
   ]
   const EMAIL_MARKETING_TOOLS = [...TOOL_SCOPES]
-    .filter(([name, scopes]) => scopes.join(',') === 'marketing' && !MARKETING_TOOLS.includes(name))
+    .filter(([name, scopes]) => scopes.join(',') === 'email_api,marketing' && !MARKETING_TOOLS.includes(name))
     .map(([name]) => name)
 
   it('lists the Email API marketing, legacy marketing and credential-free tools for marketing, never send_secure_email', async () => {
@@ -398,17 +398,28 @@ describe('tools/list follows the key\'s scopes', () => {
     expect(names).not.toContain('send_secure_email')
   })
 
-  it('lists the email, webhook, paubox.toml and credential-free tools for email_api, and no marketing tools', async () => {
+  it('lists the email, webhook, paubox.toml, every marketing and credential-free tool for email_api', async () => {
     const names = await listed(['email_api'])
-    expect(names).toEqual([...EMAIL_TOOLS, ...WEBHOOK_TOOLS, ...CONFIG_TOOLS, ...OPEN].sort())
-    expect(names).toHaveLength(32)
-    for (const tool of ['list_contacts', 'list_templates', 'add_suppressions', 'send_broadcast', 'list_subscribers']) {
-      expect(names).not.toContain(tool)
+    expect(names).toEqual([...EMAIL_TOOLS, ...WEBHOOK_TOOLS, ...CONFIG_TOOLS, ...EMAIL_MARKETING_TOOLS, ...MARKETING_TOOLS, ...OPEN].sort())
+    expect(names).toHaveLength(110)
+    for (const tool of ['list_contacts', 'list_templates', 'add_suppressions', 'send_broadcast', ...MARKETING_TOOLS]) {
+      expect(names).toContain(tool)
     }
   })
 
-  it('lists only forms, webhook and credential-free tools for forms', async () => {
-    expect(await listed(['forms'])).toEqual([...FORMS_TOOLS, ...WEBHOOK_TOOLS, ...OPEN].sort())
+  it('lists only forms, webhook and credential-free tools for forms, and no marketing tools', async () => {
+    const names = await listed(['forms'])
+    expect(names).toEqual([...FORMS_TOOLS, ...WEBHOOK_TOOLS, ...OPEN].sort())
+    for (const tool of ['list_contacts', 'send_broadcast', 'list_subscribers']) expect(names).not.toContain(tool)
+  })
+
+  it('refuses a call to a legacy marketing tool from a forms key', async () => {
+    const body = await rpc(await signAccessToken({ apiKey: KEY, scopes: ['forms'] }), 'tools/call', {
+      name: 'list_subscribers',
+      arguments: {},
+    })
+    expect(JSON.stringify(body)).toContain('Tool list_subscribers disabled')
+    expect(calls).toHaveLength(0)
   })
 
   it('lists every tool but the full-access ones for all three product scopes', async () => {
@@ -548,10 +559,11 @@ describe('TOOL_SCOPES', () => {
       counts.set(combo === undefined ? 'none known' : combo.join('+') || 'empty', count)
       expect([combo, count <= 128]).toEqual([combo, true])
     }
-    expect(counts.get('email_api')).toBe(32)
+    expect(counts.get('email_api')).toBe(110)
     expect(counts.get('marketing')).toBe(81)
     expect(counts.get('forms')).toBe(18)
     expect(counts.get('email_api+marketing')).toBe(110)
+    expect(counts.get('email_api+forms')).toBe(120)
     expect(counts.get('email_api+marketing+forms')).toBe(120)
     expect(counts.get('none known')).toBe(122)
   })

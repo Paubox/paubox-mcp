@@ -66,7 +66,7 @@ const LEGACY_MARKETING_TOOLS = [
   'get_marketing_bulk_job',
 ]
 const NEW_TOOLS = [...TOOL_SCOPES]
-  .filter(([name, scopes]) => scopes.join(',') === 'marketing' && !LEGACY_MARKETING_TOOLS.includes(name))
+  .filter(([name, scopes]) => scopes.join(',') === 'email_api,marketing' && !LEGACY_MARKETING_TOOLS.includes(name))
   .map(([name]) => name)
 const ACCOUNT = createEmailMarketingApi({ apiKey: KEY, baseUrl: BASE, fetch: fakeFetch().fetch }).account
 
