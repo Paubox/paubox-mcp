@@ -96,11 +96,27 @@ export async function verifyAccessToken(token: string): Promise<AccessTokenPaylo
 }
 
 /** What the sign-in cookie carries between the authorize page and /oauth/callback. */
-export interface SignInFlow {
+export type SignInFlow = McpSignInFlow | VercelSignInFlow
+
+interface SignInFlowBase {
   /** PKCE verifier for the IAM grant, never sent to the browser in the clear. */
   verifier: string
   /** Our state to next.paubox.com, checked on the way back. */
   state: string
+}
+
+/** A key for a Vercel installation's projects, which /oauth/callback writes as PAUBOX_API_KEY. */
+export interface VercelSignInFlow extends SignInFlowBase {
+  kind: 'vercel'
+  installationId: string
+  projectIds: string[]
+  /** Vercel's URL to finish an install; null when Configure started the flow. */
+  next: string | null
+}
+
+/** Absent `kind`: a cookie sealed before Vercel flows existed. */
+export interface McpSignInFlow extends SignInFlowBase {
+  kind?: 'mcp'
   redirectUri: string
   /** The MCP client's own state, echoed to its callback. */
   clientState: string
@@ -112,27 +128,50 @@ export interface SignInFlow {
 
 export const SIGN_IN_TTL_SECONDS = 10 * 60
 
-export async function sealSignIn(flow: SignInFlow): Promise<string> {
-  return new EncryptJWT({ ...flow, type: 'sign_in' } as Record<string, unknown>)
+async function seal(type: string, data: object): Promise<string> {
+  return new EncryptJWT({ ...data, type } as Record<string, unknown>)
     .setProtectedHeader({ alg: 'dir', enc: 'A256GCM' })
     .setIssuedAt()
     .setExpirationTime(`${SIGN_IN_TTL_SECONDS}s`)
     .encrypt(getEncryptionKey())
 }
 
-/** null for anything that is not an unexpired sign-in cookie of ours. */
-export async function openSignIn(token: string): Promise<SignInFlow | null> {
+/** null for anything that is not an unexpired cookie of ours of this type. */
+async function unseal<T>(type: string, token: string): Promise<T | null> {
   try {
     const { payload } = await jwtDecrypt(token, getEncryptionKey(), {
       keyManagementAlgorithms: ['dir'],
       contentEncryptionAlgorithms: ['A256GCM'],
     })
-    if (payload.type !== 'sign_in') return null
-    return payload as unknown as SignInFlow
+    return payload.type === type ? (payload as unknown as T) : null
   } catch {
     return null
   }
 }
+
+export const sealSignIn = (flow: SignInFlow) => seal('sign_in', flow)
+export const openSignIn = (token: string) => unseal<SignInFlow>('sign_in', token)
+
+/**
+ * A Vercel installation on its way to the project picker. `verified` once Sign in with
+ * Vercel showed this browser's user manages it; before that the cookie also holds that
+ * sign-in's PKCE verifier and state. Install and Configure both pass through it.
+ */
+export interface VercelSession {
+  installationId: string
+  verified: boolean
+  mode: 'install' | 'configure'
+  /** The Deploy button's new project, checked first on install. */
+  preselect?: string
+  /** From installationTeam, once verified: shown on the picker and the approval page. */
+  team?: string
+  next: string | null
+  verifier?: string
+  state?: string
+}
+
+export const sealVercelSession = (session: VercelSession) => seal('vercel', session)
+export const openVercelSession = (token: string) => unseal<VercelSession>('vercel', token)
 
 // Single-use enforcement for authorization codes (OAuth 2.1 §4.1.2).
 // In-memory store works for a single Node process; for multi-instance
