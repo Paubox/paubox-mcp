@@ -13,14 +13,15 @@
 //   overwrites or removes existing data: sending or scheduling mail to
 //   recipients, cancelling or rescheduling a send, updating or archiving a
 //   live form, deleting a domain, mailbox or webhook, overwriting a subscriber
-//   or webhook. In a HIPAA product a send is the most consequential thing a
-//   tool can do, so sends always prompt.
+//   or webhook, creating a contact or subscriber (either can revive or update
+//   an existing one). In a HIPAA product a send is the most consequential
+//   thing a tool can do, so sends always prompt.
 // - destructiveHint: false. Additive writes that leave existing data alone
-//   and can be undone: creating a form, list, subscriber, domain, mailbox or
-//   webhook, copying or unarchiving a form, submitting a form, sending feedback.
+//   and can be undone: creating a form, list, domain, mailbox or webhook,
+//   copying or unarchiving a form, submitting a form, sending feedback.
 // - openWorldHint: true. The tool reaches people or systems outside the
 //   caller's account: email recipients, form respondents' practices,
-//   webhook URLs, the Paubox team.
+//   webhook URLs, the Paubox team, imports that can start automations.
 // - idempotentHint: true. Repeating the same call has no further effect.
 //
 // registerAnnotatedTools() refuses to register a tool missing from this
@@ -81,7 +82,7 @@ export const TOOL_ANNOTATIONS: Record<string, ToolAnnotations> = {
   // Email marketing
   list_contacts: read("List contacts"),
   get_contact: read("Get contact or its segments, topics or activity"),
-  create_contact: write("Create contact", { destructive: false }),
+  create_contact: write("Create contact", { destructive: true }),
   update_contact: write("Update contact", { destructive: true, idempotent: true }),
   delete_contact: write("Delete contact", { destructive: true, idempotent: true }),
   restore_contact: write("Restore deleted contact", { destructive: false, idempotent: true }),
@@ -90,9 +91,9 @@ export const TOOL_ANNOTATIONS: Record<string, ToolAnnotations> = {
   list_contact_properties: read("List or get contact properties"),
   manage_contact_property: write("Create, update or delete contact property", { destructive: true }),
   list_contact_imports: read("List or get contact imports"),
-  create_contact_import: write("Create contact import", { destructive: true }),
+  create_contact_import: write("Create contact import", { destructive: true, openWorld: true }),
   preview_contact_import: write("Preview contact import file", { destructive: false, idempotent: true }),
-  start_contact_import: write("Start contact import", { destructive: true }),
+  start_contact_import: write("Start contact import", { destructive: true, openWorld: true }),
   list_segments: read("List or get segments"),
   list_segment_contacts: read("List segment contacts"),
   preview_segment: read("Preview segment filter"),
@@ -146,7 +147,7 @@ export const TOOL_ANNOTATIONS: Record<string, ToolAnnotations> = {
   validate_marketing_access: read("Validate marketing access"),
   list_subscribers: read("List subscribers"),
   get_subscriber: read("Get subscriber"),
-  create_subscriber: write("Create subscriber", { destructive: false }),
+  create_subscriber: write("Create subscriber", { destructive: true }),
   update_subscriber: write("Update subscriber", { destructive: true, idempotent: true }),
   get_subscribed_count: read("Get subscribed count"),
   list_marketing_lists: read("List marketing lists"),

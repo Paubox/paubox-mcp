@@ -45,6 +45,20 @@ describe('TOOL_ANNOTATIONS table', () => {
     }
   )
 
+  it.each(['create_contact_import', 'start_contact_import'])(
+    'marks %s as open world: trigger_automations can start automations that email the contacts',
+    (name) => {
+      expect(TOOL_ANNOTATIONS[name].openWorldHint).toBe(true)
+    }
+  )
+
+  it.each([
+    ['create_contact', 'restores a contact deleted in the last 30 days'],
+    ['create_subscriber', 'updates an existing subscriber with the same email or phone'],
+  ])('makes %s destructive: it %s', (name) => {
+    expect(TOOL_ANNOTATIONS[name].destructiveHint).toBe(true)
+  })
+
   it('never marks a list/get/export tool as a write', () => {
     for (const name of expectedTools) {
       if (/^(list|get|export|check|validate)_/.test(name)) {
