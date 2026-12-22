@@ -189,6 +189,7 @@ describe('/oauth/authorize — Sign in with Paubox', () => {
     ['https://staging.perplexity.com/rest/connections/oauth_callback', 'perplexity'],
     [PERPLEXITY_TESTING_REDIRECT, 'perplexity'],
     ['https://testing.perplexity.com/rest/connections/oauth_callback', 'perplexity'],
+    ['https://vertexaisearch.cloud.google.com/oauth-redirect', 'gemini'],
     [CLAUDE_DESKTOP_REDIRECT, 'claude'],
     ['http://localhost:33418/callback', 'local'],
     ['http://127.0.0.1:5000/cb', 'local'],
