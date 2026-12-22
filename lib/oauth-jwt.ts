@@ -1,10 +1,15 @@
 import { createHash, randomUUID } from 'crypto'
 import { compactDecrypt, EncryptJWT, jwtDecrypt } from 'jose'
+import type { ConnectionTokens } from './iam-connections'
+
+/** What a connection adds beside its access token, which rides as `apiKey`. */
+export type ConnectionState = Omit<ConnectionTokens, 'accessToken'>
 
 export interface AuthCodePayload {
   type: 'auth_code'
   jti: string
   apiKey: string
+  connection?: ConnectionState
   codeChallenge: string
   redirectUri: string
   /** Scopes read at sign-in, kept if IAM can't answer at the exchange; `[]` when unread. Absent for a pasted key. */
@@ -13,6 +18,7 @@ export interface AuthCodePayload {
 
 export interface AccessTokenPayload {
   type: 'access_token'
+  /** The API key, or a connection's access token: the Paubox APIs take either as Bearer. */
   apiKey: string
   /** The key's scopes from IAM when the token was issued; absent when unknown. */
   scopes?: string[]
@@ -23,6 +29,7 @@ export interface AccessTokenPayload {
 export const ACCESS_TOKEN_TTL_SECONDS = 60 * 60 // 1 hour
 const REFRESH_TOKEN_TTL_SECONDS = 30 * 24 * 60 * 60 // 30 days
 const CONSUMED_CODE_TTL_SECONDS = 600 // 10 min (> auth code 5m exp + slack)
+export const nowSeconds = () => Math.floor(Date.now() / 1000)
 
 // SHA-256 always emits 32 bytes, so jose's A256GCM key-length requirement
 // is satisfied for any non-empty JWT_SECRET — but operator entropy is the
@@ -76,13 +83,14 @@ export async function verifyAuthCode(token: string): Promise<AuthCodePayload> {
 // (Sentry capture, HAR exports, MCP client debug logs, etc.). The 1h
 // `exp` bounds the JWT itself; encryption bounds the embedded credential.
 export async function signAccessToken(
-  payload: Omit<AccessTokenPayload, 'type'>
+  payload: Omit<AccessTokenPayload, 'type'>,
+  expiresAt = nowSeconds() + ACCESS_TOKEN_TTL_SECONDS,
 ): Promise<string> {
   return new EncryptJWT({ ...payload, type: 'access_token' } as Record<string, unknown>)
     .setProtectedHeader({ alg: 'dir', enc: 'A256GCM' })
     .setJti(randomUUID())
     .setIssuedAt()
-    .setExpirationTime(`${ACCESS_TOKEN_TTL_SECONDS}s`)
+    .setExpirationTime(expiresAt)
     .encrypt(getEncryptionKey())
 }
 
@@ -203,18 +211,30 @@ export function markAuthCodeConsumed(jti: string, ttlSeconds = CONSUMED_CODE_TTL
 // Settings, or through /oauth/revoke) ends the connection, because every
 // refresh asks IAM about the key.
 // `scopes` carries the key's last known scopes to the next refresh, which keeps them when IAM can't answer.
-export async function issueRefreshToken(apiKey: string, scopes?: string[], client?: string): Promise<string> {
-  return new EncryptJWT({ apiKey, scopes, client, type: 'refresh_token' } as Record<string, unknown>)
+export async function issueRefreshToken(
+  apiKey: string,
+  scopes?: string[],
+  client?: string,
+  connection?: ConnectionState,
+): Promise<string> {
+  const expiresAt = Math.min(nowSeconds() + REFRESH_TOKEN_TTL_SECONDS, connection?.refreshExpiresAt ?? Infinity)
+  return new EncryptJWT({
+    apiKey,
+    scopes,
+    client,
+    connectionRefreshToken: connection?.refreshToken,
+    type: 'refresh_token',
+  } as Record<string, unknown>)
     .setProtectedHeader({ alg: 'dir', enc: 'A256GCM' })
     .setJti(randomUUID())
     .setIssuedAt()
-    .setExpirationTime(`${REFRESH_TOKEN_TTL_SECONDS}s`)
+    .setExpirationTime(expiresAt)
     .encrypt(getEncryptionKey())
 }
 
 export async function consumeRefreshToken(
   token: string,
-): Promise<{ apiKey: string; scopes?: string[]; client?: string } | null> {
+): Promise<{ apiKey: string; scopes?: string[]; client?: string; connectionRefreshToken?: string } | null> {
   try {
     const { payload } = await jwtDecrypt(token, getEncryptionKey(), {
       keyManagementAlgorithms: ['dir'],
@@ -226,15 +246,18 @@ export async function consumeRefreshToken(
     if (typeof payload.apiKey !== 'string') return null
     const scopes = Array.isArray(payload.scopes) ? payload.scopes.filter((s): s is string => typeof s === 'string') : undefined
     const client = typeof payload.client === 'string' ? payload.client : undefined
-    return { apiKey: payload.apiKey, scopes, client }
+    const connectionRefreshToken =
+      typeof payload.connectionRefreshToken === 'string' ? payload.connectionRefreshToken : undefined
+    return { apiKey: payload.apiKey, scopes, client, connectionRefreshToken }
   } catch {
     return null
   }
 }
 
 /**
- * The API key inside one of our access or refresh tokens, expired or not, or null
- * for anything else. Only for revocation, which can only take access away.
+ * The credential inside one of our access or refresh tokens, expired or not, or null
+ * for anything else: an API key, or a connection's token (its refresh token when held,
+ * since IAM deletes expired access tokens). Only for revocation, which can only take access away.
  */
 export async function keyInToken(token: string): Promise<string | null> {
   try {
@@ -244,7 +267,8 @@ export async function keyInToken(token: string): Promise<string | null> {
     })
     const payload = JSON.parse(new TextDecoder().decode(plaintext))
     const ours = payload?.type === 'access_token' || payload?.type === 'refresh_token'
-    return ours && typeof payload.apiKey === 'string' ? payload.apiKey : null
+    if (!ours || typeof payload.apiKey !== 'string') return null
+    return typeof payload.connectionRefreshToken === 'string' ? payload.connectionRefreshToken : payload.apiKey
   } catch {
     return null
   }

@@ -2,7 +2,8 @@ import * as Sentry from '@sentry/nextjs'
 import { type NextRequest } from 'next/server'
 import { messagePage, redirectToClient } from '../../../lib/client-redirect'
 import { checkApiKey } from '../../../lib/iam-keys'
-import { openSignIn, signAuthCode } from '../../../lib/oauth-jwt'
+import { redeemConnection } from '../../../lib/iam-connections'
+import { type ConnectionState, openSignIn, signAuthCode } from '../../../lib/oauth-jwt'
 import { getPublicOrigin } from '../../../lib/origin'
 import {
   redeemGrant,
@@ -42,15 +43,25 @@ export async function GET(request: NextRequest) {
   target.searchParams.set('iss', getPublicOrigin(request))
 
   const grant = params.get('code')
-  if (!grant) {
+  const connectionCode = params.get('connection_code')
+  if (!grant && !connectionCode) {
     target.searchParams.set('error', params.get('error') === 'access_denied' ? 'access_denied' : 'server_error')
   } else {
     try {
-      const apiKey = await redeemGrant(config, grant, flow.verifier)
+      let apiKey: string
+      let connection: ConnectionState | undefined
+      if (connectionCode) {
+        const { accessToken, ...rest } = await redeemConnection(config, connectionCode, flow.verifier)
+        apiKey = accessToken
+        connection = rest
+      } else {
+        apiKey = await redeemGrant(config, grant as string, flow.verifier)
+      }
       // Unread scopes are [], which lists only the credential-free tools, never everything.
       const check = await checkApiKey(apiKey)
       const code = await signAuthCode({
         apiKey,
+        connection,
         codeChallenge: flow.codeChallenge,
         redirectUri: flow.redirectUri,
         scopes: check.kind === 'live' ? check.scopes : [],

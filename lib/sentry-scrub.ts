@@ -6,7 +6,7 @@ import type { Breadcrumb, Event, Log } from '@sentry/nextjs'
 const FILTERED = '[Filtered]'
 const SECRET_KEYS = new Set(['authorization', 'x-paubox-api-key', 'x-paubox-api-user', 'cookie', 'set-cookie', 'cookies'])
 // `code` is IAM's one-time grant on /oauth/callback; `state` ties it to the sign-in cookie.
-const SECRET_PARAMS = new Set(['code', 'state', 'code_verifier', 'token', 'refresh_token'])
+const SECRET_PARAMS = new Set(['code', 'connection_code', 'state', 'code_verifier', 'token', 'refresh_token'])
 const SECRET_PARAM_PATTERN = new RegExp(`(^|[?&])(${[...SECRET_PARAMS].join('|')})=[^&#\\s"']*`, 'gi')
 
 type QueryString = NonNullable<Event['request']>['query_string']
