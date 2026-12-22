@@ -6,6 +6,22 @@ This changelog tracks the **`@paubox/mcp` npm package** — the stdio server tha
 AI clients spawn locally. The hosted server at `https://mcp.paubox.com/mcp` is
 deployed independently from `main` and is not versioned here.
 
+## [2.10.0](https://github.com/Paubox/paubox-mcp/compare/v2.9.0...v2.10.0) (2026-12-22)
+
+
+### Features
+
+* list every Marketing tool for an Email API key ([#138](https://github.com/Paubox/paubox-mcp/issues/138)) ([a81de42](https://github.com/Paubox/paubox-mcp/commit/a81de42085ed8cf6ea207e7e6c45efaff5fac0dc))
+* url-form attachments on send_secure_email / schedule_email ([#140](https://github.com/Paubox/paubox-mcp/issues/140)) ([a034f8c](https://github.com/Paubox/paubox-mcp/commit/a034f8c7d06862e64dd60588d9e103011693b8c6))
+* **vercel:** add Vercel connectable-account integration ([#139](https://github.com/Paubox/paubox-mcp/issues/139)) ([75b5853](https://github.com/Paubox/paubox-mcp/commit/75b585379462c781837068daa8144581376093cb))
+
+
+### Bug Fixes
+
+* **annotations:** flag contact creates and imports for OpenAI scan ([#141](https://github.com/Paubox/paubox-mcp/issues/141)) ([a65c3e1](https://github.com/Paubox/paubox-mcp/commit/a65c3e132eac1ed14a451784d985d6836e9ca4fd))
+* leave request IDs out of ChatGPT tool errors ([#133](https://github.com/Paubox/paubox-mcp/issues/133)) ([fbf7276](https://github.com/Paubox/paubox-mcp/commit/fbf727630ded7d0d800c30bf60b70fa8d8984a51))
+* **receiving:** drop the mailbox password from every tool ([#131](https://github.com/Paubox/paubox-mcp/issues/131)) ([6fefca6](https://github.com/Paubox/paubox-mcp/commit/6fefca6c770dd060262924d9493818df91723ab9))
+
 ## [2.9.0](https://github.com/Paubox/paubox-mcp/compare/v2.6.1...v2.9.0) (2026-12-16)
 
 
