@@ -22,6 +22,7 @@ const CHATGPT_REDIRECT = 'https://chatgpt.com/connector_platform_oauth_redirect'
 const CURSOR_REDIRECT = 'https://www.cursor.com/agents/mcp/oauth/callback'
 const PERPLEXITY_REDIRECT = 'https://www.perplexity.ai/rest/connections/oauth_callback'
 const PERPLEXITY_ENTERPRISE_REDIRECT = 'https://enterprise.perplexity.ai/rest/connections/oauth_callback'
+const PERPLEXITY_TESTING_REDIRECT = 'https://testing.perplexity.ai/rest/connections/oauth_callback'
 const CLAUDE_DESKTOP_REDIRECT = 'claude://claude.ai/mcp-auth-callback/sdk'
 const CLIENT_VERIFIER = 'client-code-verifier-for-sign-in-tests-0123456789'
 const challengeOf = (verifier: string) => createHash('sha256').update(verifier).digest('base64url')
@@ -181,7 +182,13 @@ describe('/oauth/authorize — Sign in with Paubox', () => {
     ['https://chatgpt.com/connector/oauth/KN_DKHFAYhYX', 'chatgpt'],
     [CURSOR_REDIRECT, 'cursor'],
     [PERPLEXITY_REDIRECT, 'perplexity'],
+    ['https://www.perplexity.com/rest/connections/oauth_callback', 'perplexity'],
     [PERPLEXITY_ENTERPRISE_REDIRECT, 'perplexity'],
+    ['https://enterprise.perplexity.com/rest/connections/oauth_callback', 'perplexity'],
+    ['https://staging.perplexity.ai/rest/connections/oauth_callback', 'perplexity'],
+    ['https://staging.perplexity.com/rest/connections/oauth_callback', 'perplexity'],
+    [PERPLEXITY_TESTING_REDIRECT, 'perplexity'],
+    ['https://testing.perplexity.com/rest/connections/oauth_callback', 'perplexity'],
     [CLAUDE_DESKTOP_REDIRECT, 'claude'],
     ['http://localhost:33418/callback', 'local'],
     ['http://127.0.0.1:5000/cb', 'local'],
