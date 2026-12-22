@@ -343,6 +343,7 @@ const CURSOR_REDIRECT = 'https://www.cursor.com/agents/mcp/oauth/callback'
 const PERPLEXITY_REDIRECT = 'https://www.perplexity.ai/rest/connections/oauth_callback'
 const PERPLEXITY_ENTERPRISE_REDIRECT = 'https://enterprise.perplexity.ai/rest/connections/oauth_callback'
 const PERPLEXITY_TESTING_REDIRECT = 'https://testing.perplexity.ai/rest/connections/oauth_callback'
+const GEMINI_REDIRECT = 'https://vertexaisearch.cloud.google.com/oauth-redirect'
 const CLAUDE_DESKTOP_REDIRECT = 'claude://claude.ai/mcp-auth-callback/sdk'
 const LOAD_BALANCER_HEADERS = { Host: 'mcp.paubox.com', 'X-Forwarded-Proto': 'https' }
 
@@ -452,6 +453,7 @@ describe('/oauth/authorize — ChatGPT, Cursor and Claude desktop callbacks', ()
     ['Perplexity', PERPLEXITY_REDIRECT],
     ['Perplexity Enterprise', PERPLEXITY_ENTERPRISE_REDIRECT],
     ['Perplexity\'s testing environment', PERPLEXITY_TESTING_REDIRECT],
+    ['Gemini Enterprise', GEMINI_REDIRECT],
     ['Claude Code in the desktop app', CLAUDE_DESKTOP_REDIRECT],
   ])('sends the code and iss to %s, and the code redeems for a token there', async (_client: string, redirectUri: string) => {
     const res = await approve(redirectUri)
@@ -480,10 +482,23 @@ describe('/oauth/authorize — ChatGPT, Cursor and Claude desktop callbacks', ()
     expect(token.status).toBe(200)
   })
 
+  it('redeems a code from a client that sends a static client ID and secret by HTTP Basic auth, as Gemini Enterprise does', async () => {
+    const code = new URL((await approve(GEMINI_REDIRECT)).headers['location'] as string).searchParams.get('code')
+    const exchange = await request(testServer.baseUrl)
+      .post('/oauth/token')
+      .type('form')
+      .set('Authorization', `Basic ${Buffer.from('gemini-client-id:gemini-client-secret').toString('base64')}`)
+      .send({ grant_type: 'authorization_code', code, code_verifier: TEST_CODE_VERIFIER, redirect_uri: GEMINI_REDIRECT })
+
+    expect(exchange.status).toBe(200)
+    expect(JSON.parse(exchange.text).refresh_token).toEqual(expect.any(String))
+  })
+
   it.each([
     [CHATGPT_REDIRECT, 'chatgpt'],
     [CHATGPT_CONNECTOR_REDIRECT, 'chatgpt'],
     [CLAUDE_REDIRECT, 'claude'],
+    [GEMINI_REDIRECT, 'gemini'],
     [LOCALHOST_REDIRECT, undefined],
   ])('tags tokens issued to %s with client %s, and a refresh keeps it', async (redirectUri: string, client: string | undefined) => {
     const code = new URL((await approve(redirectUri)).headers['location'] as string).searchParams.get('code')
@@ -526,6 +541,8 @@ describe('/oauth/authorize — ChatGPT, Cursor and Claude desktop callbacks', ()
     ['Cursor\'s callback with an extra path segment', `${CURSOR_REDIRECT}/extra`],
     ['Perplexity\'s path on another subdomain', 'https://evil.perplexity.ai/rest/connections/oauth_callback'],
     ['Perplexity\'s path on another .com subdomain', 'https://evil.perplexity.com/rest/connections/oauth_callback'],
+    ['Gemini\'s path on another Google Cloud host', 'https://evil.cloud.google.com/oauth-redirect'],
+    ['Gemini\'s callback with an extra path segment', `${GEMINI_REDIRECT}/extra`],
     ['the claude:// scheme on another host', 'claude://evil.example.com/mcp-auth-callback/sdk'],
     ['the Claude desktop callback with an extra path segment', `${CLAUDE_DESKTOP_REDIRECT}/extra`],
   ])('rejects a client callback with %s', async (_label: string, redirectUri: string) => {

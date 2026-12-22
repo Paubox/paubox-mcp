@@ -7,7 +7,7 @@ import { SignatureV4 } from '@smithy/signature-v4'
 import { beginPauboxCall } from './client-identity'
 
 // `vercel` is never a callback: it names the approval page for the Vercel integration's own flow.
-export type SignInClient = 'claude' | 'chatgpt' | 'cursor' | 'perplexity' | 'local' | 'vercel'
+export type SignInClient = 'claude' | 'chatgpt' | 'cursor' | 'perplexity' | 'gemini' | 'local' | 'vercel'
 
 // Exact matches, plus one pattern pinned to chatgpt.com: /register accepts any client,
 // so an open pattern here would let anyone point a real Paubox consent flow at their own callback.
@@ -28,6 +28,8 @@ const ALLOWED_REDIRECT_URIS = new Map<string, SignInClient>([
   ['https://staging.perplexity.com/rest/connections/oauth_callback', 'perplexity'],
   ['https://testing.perplexity.ai/rest/connections/oauth_callback', 'perplexity'],
   ['https://testing.perplexity.com/rest/connections/oauth_callback', 'perplexity'],
+  // Gemini Enterprise's custom MCP server connector.
+  ['https://vertexaisearch.cloud.google.com/oauth-redirect', 'gemini'],
 ])
 
 // Matched on the raw string, so a port, user info, query, dot segment or percent-encoding never passes.
