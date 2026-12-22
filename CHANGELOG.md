@@ -6,6 +6,13 @@ This changelog tracks the **`@paubox/mcp` npm package** — the stdio server tha
 AI clients spawn locally. The hosted server at `https://mcp.paubox.com/mcp` is
 deployed independently from `main` and is not versioned here.
 
+## [2.10.1](https://github.com/Paubox/paubox-mcp/compare/v2.10.0...v2.10.1) (2026-12-22)
+
+
+### Bug Fixes
+
+* **oauth:** accept every Perplexity connector callback ([#142](https://github.com/Paubox/paubox-mcp/issues/142)) ([cdbe63a](https://github.com/Paubox/paubox-mcp/commit/cdbe63a76626019cbb1ccf33bf4eec940b76ae35))
+
 ## [2.10.0](https://github.com/Paubox/paubox-mcp/compare/v2.9.0...v2.10.0) (2026-12-22)
 
 
