@@ -49,6 +49,9 @@ RUN chown nextjs:nodejs .next
 COPY --from=builder --chown=nextjs:nodejs /app/.next/standalone ./
 COPY --from=builder --chown=nextjs:nodejs /app/.next/static ./.next/static
 
+COPY certs/paubox_root-2042.crt /app/paubox-root.crt
+ENV NODE_EXTRA_CA_CERTS /app/paubox-root.crt
+
 USER nextjs
 
 EXPOSE 3000

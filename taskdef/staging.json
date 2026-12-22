@@ -19,6 +19,10 @@
       "environment": [
         { "name": "PORT", "value": "3000" },
         { "name": "NODE_ENV", "value": "staging" },
+        { "name": "PAUBOX_API_BASE_URL", "value": "https://api.staging.paubox.net" },
+        { "name": "PAUBOX_SIGN_IN_APPROVAL_URL", "value": "https://pr-1504.staging.paubox.net/mcp/approval" },
+        { "name": "PAUBOX_IAM_URL", "value": "https://iam.staging.paubox.net" },
+        { "name": "PAUBOX_OAUTH_CONNECTIONS", "value": "true" },
         { "name": "PAUBOX_FEEDBACK_FROM", "value": "agent-feedback-bot@paubox.com" },
         { "name": "PAUBOX_FEEDBACK_TO", "value": "agent-feedback@paubox.com" }
       ],
