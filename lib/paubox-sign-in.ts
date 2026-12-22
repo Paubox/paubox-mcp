@@ -19,8 +19,15 @@ const ALLOWED_REDIRECT_URIS = new Map<string, SignInClient>([
   // ChatGPT's fixed callback; the OpenAI plugin portal sends the per-connector one below.
   ['https://chatgpt.com/connector_platform_oauth_redirect', 'chatgpt'],
   ['https://www.cursor.com/agents/mcp/oauth/callback', 'cursor'],
+  // Every callback Perplexity lists at https://www.perplexity.ai/.well-known/mcp-client.json.
   ['https://www.perplexity.ai/rest/connections/oauth_callback', 'perplexity'],
+  ['https://www.perplexity.com/rest/connections/oauth_callback', 'perplexity'],
   ['https://enterprise.perplexity.ai/rest/connections/oauth_callback', 'perplexity'],
+  ['https://enterprise.perplexity.com/rest/connections/oauth_callback', 'perplexity'],
+  ['https://staging.perplexity.ai/rest/connections/oauth_callback', 'perplexity'],
+  ['https://staging.perplexity.com/rest/connections/oauth_callback', 'perplexity'],
+  ['https://testing.perplexity.ai/rest/connections/oauth_callback', 'perplexity'],
+  ['https://testing.perplexity.com/rest/connections/oauth_callback', 'perplexity'],
 ])
 
 // Matched on the raw string, so a port, user info, query, dot segment or percent-encoding never passes.
