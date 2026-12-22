@@ -8,17 +8,17 @@ const APP_NAMES: Record<string, string> = { claude: 'Claude', chatgpt: 'ChatGPT'
 const escapeHtml = (s: string) =>
   s.replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/'/g, '&#39;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
 
-/** A small Paubox page; with `open`, it also sends the browser to that URL and links to it. */
+/** A small Paubox page; with `open`, it links to that URL and, unless `auto` is false, sends the browser there. */
 export function messagePage(
   status: number,
   title: string,
   lines: string[],
-  open?: { url: string; label: string },
+  open?: { url: string; label: string; auto?: boolean },
   headers: Record<string, string> = {},
 ): Response {
   const nonce = randomBytes(16).toString('base64')
   // `<` is escaped so the URL can't close the script element.
-  const script = open
+  const script = open && open.auto !== false
     ? `<script nonce="${nonce}">window.location.href = ${JSON.stringify(open.url).replace(/</g, '\\u003c')}</script>`
     : ''
   const html = `<!DOCTYPE html>

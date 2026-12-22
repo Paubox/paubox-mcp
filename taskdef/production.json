@@ -24,13 +24,17 @@
         { "name": "PAUBOX_FEEDBACK_FROM", "value": "agent-feedback-bot@paubox.com" },
         { "name": "PAUBOX_FEEDBACK_TO", "value": "agent-feedback@paubox.com" },
         { "name": "OPENAI_APPS_CHALLENGE", "value": "AL2dtBfRCMlGFNmMc8zk-H1i0Quw8dx_d1VuDr9pE_k" },
-        { "name": "MUSE_CHALLENGE", "value": "b8a78f3f371b56c0b5b9a58d48cd189911d606767d5e1042c44fcc7b0392ed48" }
+        { "name": "MUSE_CHALLENGE", "value": "b8a78f3f371b56c0b5b9a58d48cd189911d606767d5e1042c44fcc7b0392ed48" },
+        { "name": "VERCEL_CLIENT_ID", "value": "oac_tmPRkghhWNCxBlZMim8eWFvU" },
+        { "name": "VERCEL_APP_CLIENT_ID", "value": "cl_CCQXJXCWwzcfukgqnHqvj8vRWmNn7SKQ" }
       ],
       "mountPoints": [],
       "volumesFrom": [],
       "secrets": [
         { "name": "JWT_SECRET", "valueFrom": "arn:aws:ssm:us-west-2:285263271540:parameter/production/pb-mcp-server/JWT_SECRET" },
-        { "name": "PAUBOX_FEEDBACK_API_KEY", "valueFrom": "arn:aws:ssm:us-west-2:285263271540:parameter/production/pb-mcp-server/PAUBOX_FEEDBACK_API_KEY" }
+        { "name": "PAUBOX_FEEDBACK_API_KEY", "valueFrom": "arn:aws:ssm:us-west-2:285263271540:parameter/production/pb-mcp-server/PAUBOX_FEEDBACK_API_KEY" },
+        { "name": "VERCEL_CLIENT_SECRET", "valueFrom": "arn:aws:ssm:us-west-2:285263271540:parameter/production/pb-mcp-server/VERCEL_CLIENT_SECRET" },
+        { "name": "VERCEL_APP_CLIENT_SECRET", "valueFrom": "arn:aws:ssm:us-west-2:285263271540:parameter/production/pb-mcp-server/VERCEL_APP_CLIENT_SECRET" }
       ],
       "logConfiguration": {
         "logDriver": "awslogs",

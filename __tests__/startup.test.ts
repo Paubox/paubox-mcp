@@ -37,4 +37,14 @@ describe('server startup', () => {
     expect(code).toBe(1)
     expect(output).toContain('Set both PAUBOX_SIGN_IN_APPROVAL_URL and PAUBOX_IAM_URL, or neither')
   }, BOOT_TIMEOUT_MS + 5_000)
+
+  it('exits before serving anything when only some of the Vercel credentials are set', async () => {
+    const { code, output } = await bootStandaloneServer({
+      VERCEL_CLIENT_ID: 'oac_integration',
+      VERCEL_CLIENT_SECRET: 'integration-secret',
+    })
+
+    expect(code).toBe(1)
+    expect(output).toContain('Set all of VERCEL_CLIENT_ID, VERCEL_CLIENT_SECRET, VERCEL_APP_CLIENT_ID, VERCEL_APP_CLIENT_SECRET, or none')
+  }, BOOT_TIMEOUT_MS + 5_000)
 })
