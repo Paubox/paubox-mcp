@@ -1,6 +1,7 @@
 import axios, { AxiosRequestConfig } from 'axios'
 import type { EmailAttachment } from './email-body'
 import { PAUBOX_API_BASE_URL } from './paubox-api'
+import { errorsDetail, forbiddenMessage } from '../src/api-errors'
 
 // All Email API requests are served under /v1/email; the bare /v1 prefix is
 // not routed and dies at the gateway with an HTML 404.
@@ -72,19 +73,8 @@ function extractErrorDetail(body: unknown): string {
   }
   if (body && typeof body === 'object') {
     const record = body as Record<string, unknown>
-    if (Array.isArray(record.errors)) {
-      // `details` carries the reason (e.g. a reused Idempotency-Key); `title`
-      // alone is just the status text.
-      const messages = record.errors
-        .map((e) => {
-          if (!e || typeof e !== 'object') return null
-          const parts = [(e as Record<string, unknown>).title, (e as Record<string, unknown>).details]
-            .filter((v): v is string => typeof v === 'string' && v.length > 0)
-          return parts.length > 0 ? parts.join(' - ') : null
-        })
-        .filter((m): m is string => typeof m === 'string')
-      if (messages.length > 0) return messages.join('; ')
-    }
+    const fromErrors = errorsDetail(body)
+    if (fromErrors) return fromErrors
     const message = record.detail ?? record.error ?? record.message
     if (typeof message === 'string') return message
     try {
@@ -115,11 +105,10 @@ async function request(
   })
   if (res.status < 200 || res.status >= 300) {
     const detail = extractErrorDetail(res.data)
-    if (res.status === 401 || res.status === 403) {
-      throw new Error(
-        `Paubox Email API rejected the API key (HTTP ${res.status})${detail ? `: ${detail}` : ''}`,
-      )
+    if (res.status === 401) {
+      throw new Error(`Paubox Email API rejected the API key (HTTP 401)${detail ? `: ${detail}` : ''}`)
     }
+    if (res.status === 403) throw new Error(forbiddenMessage('Email API', detail))
     throw new Error(
       `Paubox Email API error (HTTP ${res.status})${detail ? `: ${detail}` : ''}`,
     )
