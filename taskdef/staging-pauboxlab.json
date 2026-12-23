@@ -22,6 +22,7 @@
         { "name": "PAUBOX_API_BASE_URL", "value": "https://api.stg.pauboxlab.com/emailapi" },
         { "name": "PAUBOX_SIGN_IN_APPROVAL_URL", "value": "https://next.stg.pauboxlab.com/mcp/approval" },
         { "name": "PAUBOX_IAM_URL", "value": "https://pb-iam.stg.pauboxlab.com" },
+        { "name": "PAUBOX_OAUTH_CONNECTIONS", "value": "true" },
         { "name": "VERCEL_CLIENT_ID", "value": "oac_1v0CsfP6r9kzNQJgosf8nBGM" },
         { "name": "VERCEL_APP_CLIENT_ID", "value": "cl_5OAxtd3xu8R3rQS15C8fR5zvEikgpmRO" }
       ],

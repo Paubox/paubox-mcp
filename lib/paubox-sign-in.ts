@@ -86,6 +86,11 @@ export function buildApprovalUrl(
   url.searchParams.set('code_challenge', codeChallenge)
   url.searchParams.set('state', state)
   if (vercelTeam) url.searchParams.set('vercel_team', vercelTeam)
+  // An approval page that doesn't know this ignores it and returns an API key's code.
+  // Vercel always gets a key: the deployed app holds it.
+  if (client !== 'vercel' && process.env.PAUBOX_OAUTH_CONNECTIONS === 'true') {
+    url.searchParams.set('grant', 'connection')
+  }
   return url.toString()
 }
 

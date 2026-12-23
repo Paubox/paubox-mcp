@@ -5,7 +5,7 @@ import { SENTRY_SCRUB, scrubEvent } from '../lib/sentry-scrub'
 
 const SECRET = 'pk_live_do_not_send_0123456789'
 const SECRET_HEADERS = ['AuthoriZation', 'X-Paubox-API-Key', 'x-PAUBOX-api-user', 'COOKIE', 'Set-Cookie']
-const SECRET_PARAMS = ['code', 'state', 'code_verifier', 'token', 'refresh_token']
+const SECRET_PARAMS = ['code', 'connection_code', 'state', 'code_verifier', 'token', 'refresh_token']
 
 const clone = <T>(value: T): T => JSON.parse(JSON.stringify(value))
 

@@ -1,5 +1,13 @@
 import { revokeAuthorizedApp } from '../../../lib/iam-keys'
+import { isConnectionToken, revokeConnection } from '../../../lib/iam-connections'
 import { keyInToken } from '../../../lib/oauth-jwt'
+import { signInConfig } from '../../../lib/paubox-sign-in'
+
+async function revoke(credential: string): Promise<'done' | 'failed'> {
+  if (!isConnectionToken(credential)) return revokeAuthorizedApp(credential)
+  const config = signInConfig()
+  return config ? revokeConnection(config, credential) : 'done'
+}
 
 const NO_STORE_HEADERS = { 'Cache-Control': 'no-store', 'Pragma': 'no-cache' } as const
 
@@ -14,9 +22,9 @@ export async function POST(request: Request) {
       { status: 400, headers: NO_STORE_HEADERS },
     )
   }
-  const apiKey = await keyInToken(token)
+  const credential = await keyInToken(token)
   // RFC 7009 §2.2.1: 503 tells the client the token may still be valid, so it can retry.
-  if (apiKey && (await revokeAuthorizedApp(apiKey)) === 'failed') {
+  if (credential && (await revoke(credential)) === 'failed') {
     return Response.json(
       { error: 'temporarily_unavailable', error_description: 'Paubox could not revoke this connection. Try again.' },
       { status: 503, headers: { ...NO_STORE_HEADERS, 'Retry-After': '30' } },
