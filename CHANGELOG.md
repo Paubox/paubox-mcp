@@ -6,6 +6,14 @@ This changelog tracks the **`@paubox/mcp` npm package** — the stdio server tha
 AI clients spawn locally. The hosted server at `https://mcp.paubox.com/mcp` is
 deployed independently from `main` and is not versioned here.
 
+## [2.12.0](https://github.com/Paubox/paubox-mcp/compare/v2.11.0...v2.12.0) (2026-12-23)
+
+
+### Features
+
+* **oauth:** hold an OAuth connection in place of an API key ([#144](https://github.com/Paubox/paubox-mcp/issues/144)) ([f64cd40](https://github.com/Paubox/paubox-mcp/commit/f64cd40a20a9547aed978008688c1f3bbb684713))
+* **oauth:** turn on OAuth connections in production ([#148](https://github.com/Paubox/paubox-mcp/issues/148)) ([af35089](https://github.com/Paubox/paubox-mcp/commit/af35089aba15f27b93652d90716ec167afc6dd2a))
+
 ## [2.11.0](https://github.com/Paubox/paubox-mcp/compare/v2.10.1...v2.11.0) (2026-12-22)
 
 
