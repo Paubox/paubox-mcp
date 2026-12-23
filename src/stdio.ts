@@ -2345,6 +2345,12 @@ async function receivingFetch(
   path: string,
   options: ReceivingRequestOptions = {}
 ): Promise<Response> {
+  // encodeURIComponent leaves "." and ".." as they are, and the URL parser
+  // collapses such a segment, so an id of ".." would retarget the request at
+  // the parent resource (DELETE .../mailboxes/.. deletes the whole domain).
+  if (path.split("/").some((segment) => /^(?:\.|%2e){1,2}$/i.test(segment))) {
+    throw new Error("An ID cannot be \".\" or \"..\".")
+  }
   const url = new URL(`${EMAIL_API_BASE_URL}${path}`)
   if (options.query) {
     for (const [key, value] of Object.entries(options.query)) {

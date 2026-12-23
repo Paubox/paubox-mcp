@@ -41,6 +41,31 @@ describe('renderHtmlBody', () => {
     )
   })
 
+  it('leaves a run of trailing punctuation outside the anchor but keeps punctuation inside the URL', () => {
+    expect(renderHtmlBody('(see https://x.test/a?b=1.c).')).toBe(
+      '<p>(see <a href="https://x.test/a?b=1.c">https://x.test/a?b=1.c</a>).</p>',
+    )
+  })
+
+  it('links each URL on a line', () => {
+    expect(renderHtmlBody('http://a.test, https://b.test')).toBe(
+      '<p><a href="http://a.test">http://a.test</a>, <a href="https://b.test">https://b.test</a></p>',
+    )
+  })
+
+  // CWE-1333: `message` comes from the caller, and a lazy URL match followed by
+  // a punctuation lookahead took time quadratic in the length of a dot run.
+  it('links URLs containing long runs of dots in linear time', () => {
+    const dots = '.'.repeat(100_000)
+    const started = Date.now()
+    const html = renderHtmlBody(`http://${dots}a and http://x.test${dots}`)
+    expect(Date.now() - started).toBeLessThan(1000)
+    expect(html).toBe(
+      `<p><a href="http://${dots}a">http://${dots}a</a> and <a href="http://x.test">http://x.test</a>${dots}</p>`,
+    )
+    expect(stdioCopy.renderHtmlBody(`http://${dots}a`)).toBe(`<p><a href="http://${dots}a">http://${dots}a</a></p>`)
+  })
+
   it('does not double-escape URLs containing query strings', () => {
     const url = 'https://docs.google.com/spreadsheets/d/abc/edit?gid=1&x=2#gid=1'
     const html = renderHtmlBody(url)

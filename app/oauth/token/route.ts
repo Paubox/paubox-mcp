@@ -10,6 +10,7 @@ import {
 } from '../../../lib/oauth-jwt'
 import { checkApiKey } from '../../../lib/iam-keys'
 import { allowlistedClient } from '../../../lib/paubox-sign-in'
+import { readCappedBody } from '../../../lib/read-capped-body'
 
 // RFC 6749 §5.1 / OAuth 2.1: any response containing tokens (or token errors)
 // must be uncacheable.
@@ -23,6 +24,11 @@ function verifyPKCE(codeVerifier: string, codeChallenge: string): boolean {
   const computed = digest.toString('base64').replace(/\+/g, '-').replace(/\//g, '_').replace(/=/g, '')
   return computed === codeChallenge
 }
+
+// A token request is a handful of form fields: a code or refresh token, a PKCE
+// verifier and a redirect URI. The endpoint is unauthenticated, so cap the body
+// rather than buffer and parse whatever an anonymous caller sends.
+const MAX_BODY_BYTES = 16 * 1024
 
 function errorJson(error: string, description: string, status = 400): Response {
   return Response.json(
@@ -58,7 +64,9 @@ async function issueTokens(apiKey: string, lastScopes?: string[], client?: strin
 export async function POST(request: Request) {
   let body: URLSearchParams
   try {
-    body = new URLSearchParams(await request.text())
+    const text = await readCappedBody(request, MAX_BODY_BYTES)
+    if (text === null) return errorJson('invalid_request', 'Request body too large', 413)
+    body = new URLSearchParams(text)
   } catch {
     return errorJson('invalid_request', 'Could not parse request body')
   }

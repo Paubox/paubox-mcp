@@ -111,18 +111,38 @@ const isObject = (v: unknown): v is Record<string, unknown> =>
 
 // lodash snakeCase for the identifier-style keys the builder uses:
 // "labelFontSize" -> "label_font_size"; snake_case keys are unchanged.
+// Keys come from the caller, so every pattern here must stay linear: the
+// second step splits "XMLHttp" -> "XML_Http" with a fixed-width lookahead
+// rather than /([A-Z]+)([A-Z][a-z])/, which backtracks quadratically on a long
+// run of capitals.
 export function snakeCaseKey(key: string): string {
   return key
     .replace(/([a-z0-9])([A-Z])/g, "$1_$2")
-    .replace(/([A-Z]+)([A-Z][a-z])/g, "$1_$2")
+    .replace(/([A-Z])(?=[A-Z][a-z])/g, "$1_")
     .replace(/[-\s]+/g, "_")
     .toLowerCase()
 }
 
+// Replaces each "<...>" with a space, exactly as /<[^>]*>/g would, in one
+// pass. That regex rescans to the end of the string from every "<" with no
+// ">" after it, which is quadratic in the length of caller-supplied labels.
+function stripTags(text: string): string {
+  let out = ""
+  let from = 0
+  for (;;) {
+    const open = text.indexOf("<", from)
+    if (open === -1) break
+    const close = text.indexOf(">", open + 1)
+    if (close === -1) break
+    out += `${text.slice(from, open)} `
+    from = close + 1
+  }
+  return out + text.slice(from)
+}
+
 // Same rule as the builder's templates: "Date of birth" -> "date_of_birth".
 export function fieldNameFromLabel(label: string): string {
-  return label
-    .replace(/<[^>]*>/g, " ")
+  return stripTags(label)
     .toLowerCase()
     .replace(/[^a-z0-9]+/g, "_")
     .replace(/^_|_$/g, "")

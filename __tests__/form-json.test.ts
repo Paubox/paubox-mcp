@@ -123,12 +123,56 @@ describe('snakeCaseKey', () => {
     expect(snakeCaseKey('field_name')).toBe('field_name')
     expect(snakeCaseKey('margin')).toBe('margin')
   })
+
+  it('splits a run of capitals before the last one when a lowercase letter follows', () => {
+    expect(snakeCaseKey('XMLHttpRequest')).toBe('xml_http_request')
+    expect(snakeCaseKey('ABCdEFg')).toBe('ab_cd_e_fg')
+    expect(snakeCaseKey('HTML5Body')).toBe('html5_body')
+    expect(snakeCaseKey('URL')).toBe('url')
+  })
+
+  it('stays linear on a long run of capitals (ReDoS)', () => {
+    const n = 200_000
+    const started = Date.now()
+    expect(snakeCaseKey('A'.repeat(n))).toBe('a'.repeat(n))
+    expect(snakeCaseKey(`${'A'.repeat(n)}1`)).toBe(`${'a'.repeat(n)}1`)
+    expect(snakeCaseKey(`${'A'.repeat(n)}b`)).toBe(`${'a'.repeat(n - 1)}_ab`)
+    expect(Date.now() - started).toBeLessThan(1000)
+  })
 })
 
 describe('fieldNameFromLabel', () => {
   it('matches the builder template slug rule', () => {
     expect(fieldNameFromLabel('<p>Legal first name</p>')).toBe('legal_first_name')
     expect(fieldNameFromLabel('Medical record number (MRN)')).toBe('medical_record_number_mrn')
+  })
+
+  it('strips tags the way /<[^>]*>/g does', () => {
+    expect(fieldNameFromLabel('<<b>Name')).toBe('name')
+    expect(fieldNameFromLabel('a<b')).toBe('a_b')
+    expect(fieldNameFromLabel('First <em>name</em> > x')).toBe('first_name_x')
+  })
+
+  it('stays linear on many "<" with no ">" (ReDoS)', () => {
+    const n = 200_000
+    const started = Date.now()
+    expect(fieldNameFromLabel('<'.repeat(n))).toBe('')
+    expect(fieldNameFromLabel(`a${'<'.repeat(n)}b`)).toBe('a_b')
+    expect(Date.now() - started).toBeLessThan(1000)
+  })
+
+  it('keeps a caller-supplied form with huge keys and labels fast', () => {
+    const n = 200_000
+    const started = Date.now()
+    const out = applyFormBuilderDefaults({
+      body: [
+        { type: 'Text', id: 't', properties: { ['A'.repeat(n)]: 1 } },
+        { type: 'TextInput', id: 'i', properties: { text: '<'.repeat(n) } },
+      ],
+    })
+    expect(body(out)[0].properties['a'.repeat(n)]).toBe(1)
+    expect(body(out)[1].properties.field_name).toBeUndefined()
+    expect(Date.now() - started).toBeLessThan(1000)
   })
 })
 
