@@ -196,5 +196,6 @@ export const FORM_JSON_DESCRIPTION =
   "TextInput, TextArea, Dropdown, Checkboxes, Radiobutton, FileUpload, Signature, Logo, Button (the submit button). " +
   'Field components need properties.field_name (the key submissions are stored under, e.g. "date_of_birth"), ' +
   'properties.text (the label, HTML) and optionally properties.required; choice types take properties.choices as ["A", "B"]. ' +
+  'Checkboxes, Radiobutton and Conditional also take properties.choice_font_size to resize the choices (12px, 14px, 16px, 18px, 20px, 22px, 24px or 28px); omit it for the standard size. ' +
   "Property keys are snake_case. Missing builder properties, ids and the submit button are filled in so the form stays editable in the dashboard. " +
   "Pass the object itself; a JSON-encoded string will be parsed."

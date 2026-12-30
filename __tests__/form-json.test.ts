@@ -89,6 +89,21 @@ describe('applyFormBuilderDefaults', () => {
     ])
   })
 
+  it('keeps choice_font_size when set and does not invent one', () => {
+    const types = ['Checkboxes', 'Radiobutton', 'Conditional']
+    const out = applyFormBuilderDefaults({
+      body: [
+        ...types.map((type) => ({ type, id: type, properties: { choices: ['A'], choice_font_size: '20px' } })),
+        { type: 'Radiobutton', id: 'camel', properties: { choices: ['A'], choiceFontSize: '18px' } },
+        { type: 'Radiobutton', id: 'unset', properties: { choices: ['A'] } },
+      ],
+    })
+    const sizes = Object.fromEntries(body(out).map((c) => [c.id, c.properties.choice_font_size]))
+    expect(sizes).toMatchObject({ Checkboxes: '20px', Radiobutton: '20px', Conditional: '20px', camel: '18px' })
+    // Unset must stay unset, so existing forms keep the size they had.
+    expect(body(out).find((c) => c.id === 'unset')?.properties).not.toHaveProperty('choice_font_size')
+  })
+
   it('leaves unknown types and non-body forms for pb_rforms to reject', () => {
     const legacy = { fields: [{ name: 'x' }] }
     expect(applyFormBuilderDefaults(legacy)).toBe(legacy)
