@@ -283,6 +283,7 @@ The following tools manage forms and their submissions. Unlike `get_form` and `s
 - `create_form`: Create a new form from a title, field schema (`formJson`), and `customerId`, with optional description, HTML/CSS, notification recipients, and signable settings
 - `update_form`: Partially update a form — title, description, `formJson`, vanity URL, recipients, active status, or legacy subscription list (`subscriptionListId`, for the legacy Marketing API; link a form to a segment with `manage_segment` `action: "link_form"` instead)
   - `formJson` is `{"body": [components]}` in the dashboard builder's format, with snake_case property keys (what the dashboard stores; camelCase keys are converted). Both tools fill in the builder's default properties, missing component ids and a Submit button, because pb_rforms only checks component types and a form missing builder properties crashes the dashboard editor
+  - `Checkboxes`, `Radiobutton` and `Conditional` fields take `choice_font_size` (`12px`, `14px`, `16px`, `18px`, `20px`, `22px`, `24px` or `28px`) to resize their choices; leave it out for the standard size
 - `archive_form` / `unarchive_form`: Archive a form (deactivates it) or restore it
 - `copy_form`: Duplicate an existing form under a new title
 - `get_form_stats`: Active form count, total submissions, and submissions in the last 7 days
