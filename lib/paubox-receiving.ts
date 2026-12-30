@@ -1,5 +1,6 @@
 import axios, { AxiosRequestConfig } from 'axios'
 import { EMAIL_API_BASE_URL } from './paubox-email'
+import { errorsDetail, forbiddenMessage } from '../src/api-errors'
 
 export type ReceivingHttpRequest = (
   config: AxiosRequestConfig,
@@ -28,21 +29,8 @@ function extractErrorDetail(data: unknown): string {
   }
   if (typeof data !== 'object' || data === null) return ''
   const body = data as Record<string, unknown>
-  const errors = body.errors
-  if (Array.isArray(errors)) {
-    const parts = errors
-      .map((entry) => {
-        if (typeof entry === 'string') return entry
-        if (typeof entry === 'object' && entry !== null) {
-          const record = entry as Record<string, unknown>
-          const message = record.title ?? record.message ?? record.detail
-          if (typeof message === 'string') return message
-        }
-        return ''
-      })
-      .filter((part) => part.length > 0)
-    if (parts.length > 0) return parts.join('; ')
-  }
+  const fromErrors = errorsDetail(body)
+  if (fromErrors) return fromErrors
   const message = body.message ?? body.error ?? body.detail
   return typeof message === 'string' ? message : ''
 }
@@ -93,12 +81,13 @@ export function filenameFromContentDisposition(header: string | null | undefined
 
 function mapErrorResponse(status: number, data: unknown): PauboxReceivingError {
   const detail = extractErrorDetail(data)
-  if (status === 401 || status === 403) {
+  if (status === 401) {
     return new PauboxReceivingError(
-      `Paubox Receiving API rejected the API key (HTTP ${status})${detail ? `: ${detail}` : ''}`,
+      `Paubox Receiving API rejected the API key (HTTP 401)${detail ? `: ${detail}` : ''}`,
       status,
     )
   }
+  if (status === 403) return new PauboxReceivingError(forbiddenMessage('Receiving API', detail), 403)
   if (status === 404) {
     return new PauboxReceivingError(
       detail || 'Not found.',

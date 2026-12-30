@@ -109,11 +109,34 @@ describe('authentication', () => {
     expect(error.message).toMatch(/rejected the API key/i)
   })
 
-  it('maps a 403 to a key-rejected error', async () => {
-    const { fn } = fakeHttp(async () => ({ status: 403, data: { message: 'forbidden' } }))
+  it('maps a 403 to a refusal that passes the API details through, not a key rejection', async () => {
+    const { fn } = fakeHttp(async () => ({
+      status: 403,
+      data: {
+        errors: [
+          {
+            code: 403,
+            title: 'Email API Not Enabled',
+            details: 'Receiving requires the Email API product on this account',
+          },
+        ],
+      },
+    }))
     const error = await captureError(client(fn).listDomains())
     expect(error.status).toBe(403)
-    expect(error.message).toMatch(/rejected the API key/i)
+    expect(error.message).toBe(
+      'Paubox Receiving API refused the request (HTTP 403): Receiving requires the Email API product on this account. The API key was accepted but is not allowed to do this: it may lack access to this API, or the account may be under review or not enabled for it.',
+    )
+    expect(error.message).not.toMatch(/rejected the API key/i)
+  })
+
+  it('prefers the error details over the title on other failures', async () => {
+    const { fn } = fakeHttp(async () => ({
+      status: 422,
+      data: { errors: [{ code: 422, title: 'Unprocessable Entity', details: 'slug is taken' }] },
+    }))
+    const error = await captureError(client(fn).listDomains())
+    expect(error.message).toBe('Paubox Receiving API error (HTTP 422): slug is taken')
   })
 })
 
