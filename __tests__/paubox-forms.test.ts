@@ -217,6 +217,17 @@ describe('createFormsClient requests', () => {
     expect(calls[1].params).toEqual({ customer_id: 11 })
   })
 
+  it('getFormAnalytics reads one form, with only the dates given', async () => {
+    const analytics = { from: '2026-12-01', to: '2026-12-02', days: [] }
+    const { fn, calls } = fakeHttp(async () => ({ status: 200, data: analytics }))
+    const c = client(fn)
+    await expect(c.getFormAnalytics('f1')).resolves.toEqual(analytics)
+    expect(calls[0].url).toBe(`${FORMS_BASE_URL}/api/forms/f1/analytics`)
+    expect(calls[0].params).toEqual({})
+    await c.getFormAnalytics('f1', { from: '2026-12-01', to: '2026-12-02' })
+    expect(calls[1].params).toEqual({ from: '2026-12-01', to: '2026-12-02' })
+  })
+
   it('listSubmissions maps params to snake_case query params', async () => {
     const { fn, calls } = fakeHttp(async () => ({
       status: 200,

@@ -4,6 +4,17 @@ import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js"
 import { z } from "zod"
 import { validateFormId } from "./validate-form-id.js"
 import { applyFormBuilderDefaults, FORM_JSON_DESCRIPTION } from "./form-json.js"
+import {
+  ANALYTICS_FROM_DESCRIPTION,
+  ANALYTICS_TO_DESCRIPTION,
+  DAY_PATTERN,
+  GET_FORM_ANALYTICS_DESCRIPTION,
+  GET_FORM_STATS_DESCRIPTION,
+  formAnalyticsLines,
+  formStatsLines,
+  type FormAnalytics,
+  type FormStats,
+} from "./form-stats.js"
 import { resolveAttachments, chooseHtmlBody, type EmailAttachment, type EmailAttachmentInput } from "./email-body.js"
 import { CLIENT_VERSION, instrumentToolRegistration, pauboxFetch } from "./client-identity.js"
 import { registerAnnotatedTools } from "./tool-annotations.js"
@@ -1113,7 +1124,7 @@ server.tool(
 
 server.tool(
   "get_form_stats",
-  "Get aggregate Paubox Forms statistics: active form count, total submission count, and submissions in the last 7 days.",
+  GET_FORM_STATS_DESCRIPTION,
   {
     customerId: z
       .number()
@@ -1126,16 +1137,12 @@ server.tool(
       const response = await formsRequest("/api/forms/stats", {
         query: { customer_id: customerId },
       })
-      const payload = (await response.json()) as {
-        active_form_count?: number
-        total_submission_count?: number
-        submissions_last_7_days?: number
-      }
+      const stats = (await response.json()) as FormStats
       return {
         content: [
           {
             type: "text" as const,
-            text: `Forms Stats\n\nActive forms: ${payload.active_form_count}\nTotal submissions: ${payload.total_submission_count}\nSubmissions (last 7 days): ${payload.submissions_last_7_days}`,
+            text: `Forms Stats\n\n${formStatsLines(stats).join("\n")}`,
           },
         ],
       }
@@ -1143,6 +1150,34 @@ server.tool(
       return {
         content: [
           { type: "text" as const, text: `Failed to get form stats: ${errorText(error)}` },
+        ],
+      }
+    }
+  }
+)
+
+server.tool(
+  "get_form_analytics",
+  GET_FORM_ANALYTICS_DESCRIPTION,
+  {
+    formId: z.string().uuid("Form ID must be a UUID").describe("UUID of the form"),
+    from: z.string().regex(DAY_PATTERN, "Use YYYY-MM-DD").optional().describe(ANALYTICS_FROM_DESCRIPTION),
+    to: z.string().regex(DAY_PATTERN, "Use YYYY-MM-DD").optional().describe(ANALYTICS_TO_DESCRIPTION),
+  },
+  async ({ formId, from, to }: { formId: string; from?: string; to?: string }) => {
+    try {
+      const validated = validateFormId(formId, "formId")
+      const response = await formsRequest(`/api/forms/${validated}/analytics`, { query: { from, to } })
+      const analytics = (await response.json()) as FormAnalytics
+      return {
+        content: [
+          { type: "text" as const, text: `Form Analytics\n\n${formAnalyticsLines(analytics).join("\n")}` },
+        ],
+      }
+    } catch (error) {
+      return {
+        content: [
+          { type: "text" as const, text: `Failed to get form analytics: ${errorText(error)}` },
         ],
       }
     }

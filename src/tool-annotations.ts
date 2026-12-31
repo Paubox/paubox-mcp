@@ -75,6 +75,7 @@ export const TOOL_ANNOTATIONS: Record<string, ToolAnnotations> = {
   unarchive_form: write("Unarchive form", { destructive: false, idempotent: true }),
   copy_form: write("Copy form", { destructive: false }),
   get_form_stats: read("Get form statistics"),
+  get_form_analytics: read("Get form analytics"),
   list_form_submissions: read("List form submissions"),
   export_submissions_csv: read("Export form submissions as CSV"),
   export_submission_pdf: read("Export form submission as PDF"),

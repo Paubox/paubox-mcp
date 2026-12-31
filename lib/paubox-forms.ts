@@ -1,6 +1,7 @@
 import axios, { AxiosRequestConfig } from 'axios'
 import { applyFormBuilderDefaults } from './form-json'
 import { PAUBOX_API_BASE_URL } from './paubox-api'
+import type { FormAnalytics, FormStats } from './form-stats'
 
 // All Forms API requests are served under /v1/forms; the bare /forms prefix
 // is not routed and dies at the gateway with an HTML 404.
@@ -119,11 +120,7 @@ export type UpdateFormParams = {
   subscriptionListId?: string
 }
 
-export type FormStats = {
-  active_form_count: number
-  total_submission_count: number
-  submissions_last_7_days: number
-}
+export type { FormAnalytics, FormStats }
 
 export type FormSubmission = {
   id: string
@@ -332,6 +329,20 @@ export function createFormsClient({
         method: 'get',
         url: '/api/forms/stats',
         params: customerId !== undefined ? { customer_id: customerId } : {},
+      })
+    },
+
+    async getFormAnalytics(
+      formId: string,
+      range: { from?: string; to?: string } = {},
+    ): Promise<FormAnalytics> {
+      const query: Record<string, string> = {}
+      if (range.from !== undefined) query.from = range.from
+      if (range.to !== undefined) query.to = range.to
+      return request<FormAnalytics>({
+        method: 'get',
+        url: `/api/forms/${encodeURIComponent(formId)}/analytics`,
+        params: query,
       })
     },
 

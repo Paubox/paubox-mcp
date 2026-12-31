@@ -106,6 +106,7 @@ describe('Paubox Forms management MCP tools', () => {
     'unarchive_form',
     'copy_form',
     'get_form_stats',
+    'get_form_analytics',
     'list_form_submissions',
     'export_submissions_csv',
     'export_submission_pdf',
@@ -194,6 +195,23 @@ describe('Paubox Forms management MCP tools', () => {
     expect(data.result.content[0].type).toBe('text');
     expect(data.result.content[0].text).toMatch(/❌ Failed to get form stats|📊 Paubox Forms Stats/);
   }, 20000);
+
+  it('get_form_analytics handles rejection from the forms API gracefully', async () => {
+    const response = await callTool(40, 'get_form_analytics', { formId: NON_EXISTENT_UUID, from: '2026-12-01' });
+
+    expect(response.status).toBe(200);
+    const data = parseToolResult(response.text);
+    expect(data.result.content[0].text).toMatch(/❌ Failed to get form analytics|📈 Paubox Form Analytics/);
+  }, 20000);
+
+  it.each([
+    [{ formId: '../stats' }],
+    [{ formId: NON_EXISTENT_UUID, from: 'last week' }],
+  ])('get_form_analytics refuses %j before any request', async (args) => {
+    const data = parseToolResult((await callTool(41, 'get_form_analytics', args)).text);
+    expect(data.result.isError).toBe(true);
+    expect(data.result.content[0].text).toContain('Invalid arguments for tool get_form_analytics');
+  });
 
   it('list_form_submissions handles a non-existent form gracefully', async () => {
     const response = await callTool(18, 'list_form_submissions', { formId: NON_EXISTENT_UUID });

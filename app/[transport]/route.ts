@@ -21,6 +21,15 @@ import {
 } from '../../lib/paubox-forms'
 import { FORM_JSON_DESCRIPTION } from '../../lib/form-json'
 import {
+  ANALYTICS_FROM_DESCRIPTION,
+  ANALYTICS_TO_DESCRIPTION,
+  DAY_PATTERN,
+  GET_FORM_ANALYTICS_DESCRIPTION,
+  GET_FORM_STATS_DESCRIPTION,
+  formAnalyticsLines,
+  formStatsLines,
+} from '../../lib/form-stats'
+import {
   ANALYTICS_REPORTS,
   AnalyticsReport,
   createMarketingClient,
@@ -892,7 +901,7 @@ const mcpHandler = createMcpHandler(
 
     server.tool(
       "get_form_stats",
-      "Get aggregate Paubox Forms statistics: active form count, total submission count, and submissions in the last 7 days. Requires an API key with the \"forms\" scope.",
+      `${GET_FORM_STATS_DESCRIPTION} Requires an API key with the "forms" scope.`,
       {
         customerId: z.number().int().optional().describe("Paubox customer ID (defaults to the API key's customer)"),
       },
@@ -908,12 +917,37 @@ const mcpHandler = createMcpHandler(
             content: [
               {
                 type: "text",
-                text: `📊 Paubox Forms Stats\n\n📄 Active forms: ${stats.active_form_count}\n📥 Total submissions: ${stats.total_submission_count}\n🗓️ Submissions (last 7 days): ${stats.submissions_last_7_days}`,
+                text: `📊 Paubox Forms Stats\n\n${formStatsLines(stats).join('\n')}`,
               },
             ],
           }
         } catch (error) {
           return { content: [{ type: "text", text: formsFailureText("get form stats", error) }] }
+        }
+      }
+    )
+
+    server.tool(
+      "get_form_analytics",
+      `${GET_FORM_ANALYTICS_DESCRIPTION} Requires an API key with the "forms" scope.`,
+      {
+        formId: z.string().uuid("Form ID must be a UUID").describe("UUID of the form"),
+        from: z.string().regex(DAY_PATTERN, "Use YYYY-MM-DD").optional().describe(ANALYTICS_FROM_DESCRIPTION),
+        to: z.string().regex(DAY_PATTERN, "Use YYYY-MM-DD").optional().describe(ANALYTICS_TO_DESCRIPTION),
+      },
+      async ({ formId, from, to }: { formId: string; from?: string; to?: string }) => {
+        try {
+          const { apiKey } = resolveCredentials()
+          if (!apiKey) {
+            return { content: [{ type: "text", text: MISSING_FORMS_API_KEY_ERROR }] }
+          }
+          const client = createFormsClient({ apiKey })
+          const analytics = await client.getFormAnalytics(formId, { from, to })
+          return {
+            content: [{ type: "text", text: `📈 Paubox Form Analytics\n\n${formAnalyticsLines(analytics).join('\n')}` }],
+          }
+        } catch (error) {
+          return { content: [{ type: "text", text: formsFailureText("get form analytics", error) }] }
         }
       }
     )
