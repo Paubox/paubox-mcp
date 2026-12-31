@@ -6,6 +6,13 @@ This changelog tracks the **`@paubox/mcp` npm package** — the stdio server tha
 AI clients spawn locally. The hosted server at `https://mcp.paubox.com/mcp` is
 deployed independently from `main` and is not versioned here.
 
+## [2.13.0](https://github.com/Paubox/paubox-mcp/compare/v2.12.0...v2.13.0) (2026-12-31)
+
+
+### Features
+
+* **forms:** get_form_analytics, and completion rate in get_form_stats ([#150](https://github.com/Paubox/paubox-mcp/issues/150)) ([7df7be3](https://github.com/Paubox/paubox-mcp/commit/7df7be3a6c2ac308f8ac3b35d8df3698f39d841e))
+
 ## [2.12.0](https://github.com/Paubox/paubox-mcp/compare/v2.11.0...v2.12.0) (2026-12-30)
 
 
