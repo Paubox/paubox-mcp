@@ -41,7 +41,7 @@ const SCOPE_GROUPS: Array<[scopes: readonly string[], tools: readonly string[]]>
   [['full_access'], ['add_sending_domain', 'delete_sending_domain']],
   [['forms'], [
     'list_forms', 'create_form', 'update_form', 'archive_form', 'unarchive_form', 'copy_form',
-    'get_form_stats', 'list_form_submissions', 'export_submissions_csv', 'export_submission_pdf',
+    'get_form_stats', 'get_form_analytics', 'list_form_submissions', 'export_submissions_csv', 'export_submission_pdf',
   ]],
   // pb_webhooks subscribes forms events with forms and email events with email_api.
   [['email_api', 'forms'], [

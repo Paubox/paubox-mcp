@@ -361,7 +361,7 @@ describe('tools/list follows the key\'s scopes', () => {
 
   const FORMS_TOOLS = [
     'list_forms', 'create_form', 'update_form', 'archive_form', 'unarchive_form', 'copy_form',
-    'get_form_stats', 'list_form_submissions', 'export_submissions_csv', 'export_submission_pdf',
+    'get_form_stats', 'get_form_analytics', 'list_form_submissions', 'export_submissions_csv', 'export_submission_pdf',
   ]
   const WEBHOOK_TOOLS = [
     'list_webhook_endpoints', 'create_webhook_endpoint', 'get_webhook_endpoint',
@@ -561,11 +561,11 @@ describe('TOOL_SCOPES', () => {
     }
     expect(counts.get('email_api')).toBe(110)
     expect(counts.get('marketing')).toBe(81)
-    expect(counts.get('forms')).toBe(18)
+    expect(counts.get('forms')).toBe(19)
     expect(counts.get('email_api+marketing')).toBe(110)
-    expect(counts.get('email_api+forms')).toBe(120)
-    expect(counts.get('email_api+marketing+forms')).toBe(120)
-    expect(counts.get('none known')).toBe(122)
+    expect(counts.get('email_api+forms')).toBe(121)
+    expect(counts.get('email_api+marketing+forms')).toBe(121)
+    expect(counts.get('none known')).toBe(123)
   })
 
   it('refuses to register a tool with no scope rule, so a new tool must be placed', () => {

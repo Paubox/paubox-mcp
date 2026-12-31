@@ -15,6 +15,7 @@
   "unarchive_form",
   "copy_form",
   "get_form_stats",
+  "get_form_analytics",
   "list_form_submissions",
   "export_submissions_csv",
   "export_submission_pdf",
