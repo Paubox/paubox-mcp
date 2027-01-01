@@ -21,6 +21,12 @@ import {
 } from '../../lib/paubox-forms'
 import { FORM_JSON_DESCRIPTION } from '../../lib/form-json'
 import {
+  CAPTCHA_REQUIRED_MESSAGE,
+  SUBMIT_FORM_DESCRIPTION,
+  isCaptchaRequired,
+  submitWithKeyIfRequired,
+} from '../../lib/form-submission'
+import {
   ANALYTICS_FROM_DESCRIPTION,
   ANALYTICS_TO_DESCRIPTION,
   DAY_PATTERN,
@@ -616,7 +622,7 @@ const mcpHandler = createMcpHandler(
 
     server.tool(
       "submit_form",
-      "Submit a response to a Paubox Form. Provide the form UUID and key-value pairs matching the form's field schema (obtainable via get_form). Optionally include file attachments as base64-encoded content. No API credentials required.",
+      SUBMIT_FORM_DESCRIPTION,
       {
         formId: z.string().min(1, "Form ID is required"),
         formData: z.record(z.string(), z.unknown()).describe("Key-value pairs matching the form field schema"),
@@ -636,11 +642,25 @@ const mcpHandler = createMcpHandler(
           if (attachments && attachments.length > 0) {
             body.attachments = attachments
           }
-          await axios.post(
-            `${FORMS_BASE_URL}/api/forms/${encodeURIComponent(safeFormId)}/submissions`,
-            body,
-            { timeout: 15000 },
+          const { apiKey } = resolveCredentials()
+          const response = await submitWithKeyIfRequired(
+            (headers) => axios.post(
+              `${FORMS_BASE_URL}/api/forms/${encodeURIComponent(safeFormId)}/submissions`,
+              body,
+              {
+                timeout: 15000,
+                headers,
+                validateStatus: (status) => (status >= 200 && status < 300) || status === 422,
+              },
+            ),
+            apiKey,
           )
+          if (isCaptchaRequired(response)) {
+            return { content: [{ type: "text", text: `❌ ${CAPTCHA_REQUIRED_MESSAGE}` }] }
+          }
+          if (response.status === 422) {
+            throw new Error('Request failed with status code 422')
+          }
           return { content: [{ type: "text", text: "✅ Form submitted successfully." }] }
         } catch (error) {
           if (axios.isAxiosError(error)) {

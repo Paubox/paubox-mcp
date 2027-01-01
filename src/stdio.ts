@@ -15,6 +15,12 @@ import {
   type FormAnalytics,
   type FormStats,
 } from "./form-stats.js"
+import {
+  CAPTCHA_REQUIRED_MESSAGE,
+  SUBMIT_FORM_DESCRIPTION,
+  isCaptchaRequired,
+  submitWithKeyIfRequired,
+} from "./form-submission.js"
 import { resolveAttachments, chooseHtmlBody, type EmailAttachment, type EmailAttachmentInput } from "./email-body.js"
 import { CLIENT_VERSION, instrumentToolRegistration, pauboxFetch } from "./client-identity.js"
 import { registerAnnotatedTools } from "./tool-annotations.js"
@@ -734,7 +740,7 @@ server.tool(
 
 server.tool(
   "submit_form",
-  "Submit a response to a Paubox Form. Provide the form UUID and key-value pairs matching the form's field schema (obtainable via get_form). Optionally include file attachments as base64-encoded content. No API credentials required.",
+  SUBMIT_FORM_DESCRIPTION,
   {
     formId: z.string().min(1, "Form ID is required"),
     formData: z.record(z.string(), z.unknown()).describe("Key-value pairs matching the form field schema"),
@@ -763,12 +769,18 @@ server.tool(
       if (attachments && attachments.length > 0) {
         body.attachments = attachments
       }
-      const response = await paubox(`${FORMS_BASE_URL}/api/forms/${encodeURIComponent(validated)}/submissions`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(body),
-        signal: AbortSignal.timeout(FETCH_TIMEOUT_MS),
-      })
+      const response = await submitWithKeyIfRequired(async (headers) => {
+        const res = await paubox(`${FORMS_BASE_URL}/api/forms/${encodeURIComponent(validated)}/submissions`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json", ...headers },
+          body: JSON.stringify(body),
+          signal: AbortSignal.timeout(FETCH_TIMEOUT_MS),
+        })
+        return { status: res.status, data: res.status === 422 ? await res.json().catch(() => null) : null }
+      }, apiKey)
+      if (isCaptchaRequired(response)) {
+        return { content: [{ type: "text" as const, text: CAPTCHA_REQUIRED_MESSAGE }] }
+      }
       if (response.status === 404) {
         return { content: [{ type: "text" as const, text: "Form not found." }] }
       }
@@ -777,7 +789,7 @@ server.tool(
           content: [{ type: "text" as const, text: "Bad request: missing required form_data." }],
         }
       }
-      if (!response.ok) {
+      if (response.status < 200 || response.status >= 300) {
         throw new Error(formsErrorMessage(response.status, ""))
       }
       return { content: [{ type: "text" as const, text: "Form submitted successfully." }] }

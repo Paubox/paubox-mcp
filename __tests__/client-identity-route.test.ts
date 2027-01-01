@@ -27,6 +27,8 @@ let testServer: TestServer
 let proxy: http.Server
 let seen: Seen[] = []
 let respondStatus = 503
+// Answers by request, for a call that makes more than one.
+let respondTo: ((req: http.IncomingMessage) => [number, unknown]) | undefined
 const originalEnv = {
   HTTPS_PROXY: process.env.HTTPS_PROXY,
   https_proxy: process.env.https_proxy,
@@ -53,6 +55,12 @@ beforeAll(async () => {
     seen.push({ url: req.url ?? '', headers: req.headers })
     req.resume()
     req.on('end', () => {
+      if (respondTo) {
+        const [status, body] = respondTo(req)
+        res.writeHead(status, { 'Content-Type': 'application/json' })
+        res.end(JSON.stringify(body))
+        return
+      }
       res.writeHead(respondStatus, { 'Content-Type': 'application/json' })
       res.end(JSON.stringify(respondStatus < 300
         // pb_email_api's CreateResponse for POST /v1/email/messages.
@@ -93,6 +101,7 @@ afterAll(async () => {
 
 beforeEach(() => {
   seen = []
+  respondTo = undefined
 })
 
 async function callTool(name: string, args: Record<string, unknown>, auth: Record<string, string> = TEST_AUTH_HEADERS) {
@@ -208,5 +217,41 @@ describe('hosted list_forms customer scoping', () => {
       .map((s) => new URL(s.url, 'https://api.paubox.com').searchParams.get('customer_id'))
     expect(customerIds[0]).toBeNull()
     expect(customerIds.at(-1)).toBe('42')
+  }, 30000)
+})
+
+describe('hosted submit_form on a form that requires hCaptcha', () => {
+  const KEY = TEST_AUTH_HEADERS['x-paubox-api-key']
+  const args = { formId: '550e8400-e29b-41d4-a716-446655440000', formData: { first_name: 'Jane' } }
+  const required = { message: 'This form needs an hCaptcha check.', code: 'captcha_required' }
+  const submissions = () => seen.filter((s) => s.url === `/v1/forms/api/forms/${args.formId}/submissions`)
+
+  it('submits with the key, and reports a plain success', async () => {
+    respondTo = (req) => (req.headers.authorization === `Bearer ${KEY}` ? [201, null] : [422, required])
+    const result = await callTool('submit_form', args)
+    expect(result.content).toEqual([{ type: 'text', text: '✅ Form submitted successfully.' }])
+    expect(submissions().map((s) => s.headers.authorization)).toEqual([undefined, `Bearer ${KEY}`])
+  }, 30000)
+
+  it('says nothing was submitted when the key cannot access the form', async () => {
+    respondTo = () => [422, required]
+    const result = await callTool('submit_form', args)
+    expect(result.content[0].text).toContain('❌ Nothing was submitted: this form requires hCaptcha.')
+    expect(result.content[0].text).not.toContain(KEY)
+    expect(submissions()).toHaveLength(2)
+  }, 30000)
+
+  it('keeps the key back from a form that does not', async () => {
+    respondTo = () => [201, null]
+    const result = await callTool('submit_form', args)
+    expect(result.content[0].text).toBe('✅ Form submitted successfully.')
+    expect(submissions().map((s) => s.headers.authorization)).toEqual([undefined])
+  }, 30000)
+
+  it('still reports any other refusal as a failure', async () => {
+    respondTo = () => [422, { message: 'Something else' }]
+    const result = await callTool('submit_form', args)
+    expect(result.content[0].text).toContain('❌ Failed to submit form')
+    expect(submissions()).toHaveLength(1)
   }, 30000)
 })
