@@ -6,6 +6,13 @@ This changelog tracks the **`@paubox/mcp` npm package** — the stdio server tha
 AI clients spawn locally. The hosted server at `https://mcp.paubox.com/mcp` is
 deployed independently from `main` and is not versioned here.
 
+## [2.14.0](https://github.com/Paubox/paubox-mcp/compare/v2.13.0...v2.14.0) (2027-01-01)
+
+
+### Features
+
+* **forms:** submit to forms that require hCaptcha with the API key ([#152](https://github.com/Paubox/paubox-mcp/issues/152)) ([3190ecc](https://github.com/Paubox/paubox-mcp/commit/3190eccc4f5a1913c474cfa753c8ade331b06469))
+
 ## [2.13.0](https://github.com/Paubox/paubox-mcp/compare/v2.12.0...v2.13.0) (2026-12-31)
 
 
