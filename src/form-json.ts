@@ -146,7 +146,20 @@ function snakeKeys(properties: Properties): Properties {
   return out
 }
 
-function shapeComponent(component: unknown, usedIds: Set<string>): unknown {
+function givenFieldName(component: unknown): string {
+  if (!isObject(component) || !isObject(component.properties)) return ""
+  const name = snakeKeys(component.properties).field_name
+  return typeof name === "string" ? name.trim() : ""
+}
+
+// Answers are stored by name, so two fields labeled "Phone" need two names: phone, phone_2.
+function unusedName(base: string, usedNames: Set<string>): string {
+  let name = base
+  for (let n = 2; usedNames.has(name); n += 1) name = `${base}_${n}`
+  return name
+}
+
+function shapeComponent(component: unknown, usedIds: Set<string>, usedNames: Set<string>): unknown {
   if (!isObject(component) || typeof component.type !== "string") return component
   const defaults = COMPONENT_DEFAULTS[component.type]
   if (!defaults) return component
@@ -158,7 +171,11 @@ function shapeComponent(component: unknown, usedIds: Set<string>): unknown {
     const name = typeof properties.field_name === "string" ? properties.field_name.trim() : ""
     if (!name && typeof properties.text === "string") {
       const derived = fieldNameFromLabel(properties.text)
-      if (derived) properties.field_name = derived
+      if (derived) {
+        const unused = unusedName(derived, usedNames)
+        usedNames.add(unused)
+        properties.field_name = unused
+      }
     }
   }
   if (CHOICE_TYPES.has(component.type)) {
@@ -177,7 +194,10 @@ function shapeComponent(component: unknown, usedIds: Set<string>): unknown {
 export function applyFormBuilderDefaults(form: Record<string, unknown>): Record<string, unknown> {
   if (!Array.isArray(form.body)) return form
   const usedIds = new Set<string>()
-  const body = form.body.map((component) => shapeComponent(component, usedIds))
+  // Every given name first, so a derived one can't take a name a later field has. Names given twice
+  // are left for the API to refuse: only the caller knows what they should be.
+  const usedNames = new Set(form.body.map(givenFieldName).filter(Boolean))
+  const body = form.body.map((component) => shapeComponent(component, usedIds, usedNames))
   // Without a Button the form can't be submitted; the builder adds one too.
   const hasButton = body.some((c) => isObject(c) && c.type === "Button")
   if (!hasButton) {
@@ -194,7 +214,7 @@ export const FORM_JSON_DESCRIPTION =
   'Form schema (form_json) as a JSON object: {"body": [components]}, each component {"type", "id", "properties"}. ' +
   "Types: Text (heading or paragraph; properties.text is HTML, e.g. \"<p><strong>Intake</strong></p>\"), Divider, " +
   "TextInput, TextArea, Dropdown, Checkboxes, Radiobutton, FileUpload, Signature, Logo, Button (the submit button). " +
-  'Field components need properties.field_name (the key submissions are stored under, e.g. "date_of_birth"), ' +
+  'Field components need properties.field_name (the key submissions are stored under, e.g. "date_of_birth", different for every field), ' +
   'properties.text (the label, HTML) and optionally properties.required; choice types take properties.choices as ["A", "B"]. ' +
   'Checkboxes, Radiobutton and Conditional also take properties.choice_font_size to resize the choices (12px, 14px, 16px, 18px, 20px, 22px, 24px or 28px); omit it for the standard size. ' +
   "Property keys are snake_case. Missing builder properties, ids and the submit button are filled in so the form stays editable in the dashboard. " +

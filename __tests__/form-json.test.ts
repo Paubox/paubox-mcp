@@ -76,6 +76,27 @@ describe('applyFormBuilderDefaults', () => {
     expect(body(out)[1].properties.field_name).toBe('kept')
   })
 
+  it('gives fields with the same label different names, clear of every given one', () => {
+    const phone = { type: 'TextInput', properties: { text: '<p>Phone</p>' } }
+    const out = applyFormBuilderDefaults({
+      body: [
+        phone,
+        phone,
+        { type: 'TextInput', properties: { fieldName: 'phone_2', text: '<p>Fax</p>' } },
+        phone,
+        { type: 'Button' },
+      ],
+    })
+    expect(body(out).slice(0, 4).map((c) => c.properties.field_name)).toEqual(['phone', 'phone_3', 'phone_2', 'phone_4'])
+  })
+
+  // The API refuses it and says which two; renaming one here could hide a mistake.
+  it('leaves a name given twice alone', () => {
+    const named = { type: 'TextInput', properties: { field_name: 'phone', text: '<p>Phone</p>' } }
+    const out = applyFormBuilderDefaults({ body: [named, named, { type: 'Button' }] })
+    expect(body(out).slice(0, 2).map((c) => c.properties.field_name)).toEqual(['phone', 'phone'])
+  })
+
   it('turns string choices into the builder { value, id } shape', () => {
     const out = applyFormBuilderDefaults({
       body: [
