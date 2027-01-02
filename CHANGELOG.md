@@ -6,6 +6,13 @@ This changelog tracks the **`@paubox/mcp` npm package** — the stdio server tha
 AI clients spawn locally. The hosted server at `https://mcp.paubox.com/mcp` is
 deployed independently from `main` and is not versioned here.
 
+## [2.14.1](https://github.com/Paubox/paubox-mcp/compare/v2.14.0...v2.14.1) (2027-01-02)
+
+
+### Bug Fixes
+
+* **forms:** give fields with the same label different field names ([#154](https://github.com/Paubox/paubox-mcp/issues/154)) ([db0e610](https://github.com/Paubox/paubox-mcp/commit/db0e61010d769eb5be4d14f97f3f868247af627c))
+
 ## [2.14.0](https://github.com/Paubox/paubox-mcp/compare/v2.13.0...v2.14.0) (2027-01-01)
 
 
